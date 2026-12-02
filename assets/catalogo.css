@@ -1,0 +1,246 @@
+/* ============================================================
+   Affage Bem Estar · Catálogo
+   Cores extraídas dos arquivos de logo (marca/logos/*.svg)
+   ============================================================ */
+:root {
+  --tinta: #3a3733;        /* texto, logo preto */
+  --tinta-suave: #6b645c;
+  --areia: #a9957e;        /* tom escuro do logo */
+  --areia-clara: #d4bca4;  /* tom claro do logo */
+  --linho: #f7f4ef;        /* fundo claro do logo */
+  --papel: #fbf9f6;
+  --linha-fina: #e4dacd;
+
+  --serif: "Cormorant Garamond", "Cormorant", Georgia, serif;
+  --sans: "Jost", "Helvetica Neue", Arial, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { background: var(--linho); }
+body {
+  font-family: var(--sans);
+  font-weight: 300;
+  color: var(--tinta);
+  background: var(--linho);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+img { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+
+/* ---------- Tipografia ---------- */
+.eyebrow {
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  font-weight: 400;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--areia);
+}
+.titulo-secao {
+  font-family: var(--serif);
+  font-weight: 300;
+  font-size: clamp(1.9rem, 4vw, 2.6rem);
+  line-height: 1.15;
+  color: var(--tinta);
+}
+.titulo-colecao {
+  font-family: var(--serif);
+  font-weight: 300;
+  font-size: clamp(2.6rem, 7vw, 3.8rem);
+  line-height: 1.02;
+  letter-spacing: 0.01em;
+}
+.lead {
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--tinta-suave);
+}
+.nota { font-size: 0.8rem; color: var(--tinta-suave); letter-spacing: 0.02em; }
+
+/* ---------- Página (tela) ---------- */
+.page {
+  position: relative;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 72px 48px;
+  background: var(--papel);
+  border-bottom: 1px solid var(--linha-fina);
+}
+
+/* ---------- Capa ---------- */
+.capa {
+  min-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  background: var(--linho);
+}
+.capa-inner { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.capa-logo { width: min(300px, 70vw); margin-bottom: 56px; }
+.capa-titulo {
+  font-family: var(--serif);
+  font-weight: 300;
+  font-size: clamp(2.6rem, 8vw, 4.2rem);
+  line-height: 1;
+}
+.capa-frase { font-family: var(--serif); font-style: italic; font-size: 1.25rem; color: var(--tinta-suave); }
+.capa-rodape {
+  position: absolute; bottom: 40px; left: 0; right: 0; text-align: center;
+  font-size: 0.72rem; letter-spacing: 0.24em; text-transform: uppercase; color: var(--areia);
+}
+
+/* ---------- Abertura ---------- */
+.abertura { display: flex; flex-direction: column; justify-content: space-between; gap: 64px; }
+.abertura-texto { max-width: 30rem; }
+.abertura-texto .titulo-secao { margin: 18px 0 28px; }
+.abertura-texto p:not(.eyebrow) { margin-bottom: 12px; font-size: 1rem; }
+.sumario ol { list-style: none; margin-top: 16px; border-top: 1px solid var(--linha-fina); }
+.sumario li a {
+  display: flex; align-items: baseline; gap: 12px;
+  padding: 14px 0; border-bottom: 1px solid var(--linha-fina);
+  font-family: var(--serif); font-size: 1.25rem;
+}
+.sumario li a span:last-child { font-family: var(--sans); font-size: 0.72rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--areia); }
+.sumario .pontos { flex: 1; }
+
+/* ---------- Abertura de coleção ---------- */
+.colecao-abertura { padding-top: 0; padding-left: 0; padding-right: 0; }
+.hero img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.colecao-texto { padding: 48px 48px 0; max-width: 36rem; }
+.colecao-texto .titulo-colecao { margin: 14px 0 22px; }
+.preco-colecao {
+  margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--linha-fina);
+  font-size: 0.85rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--tinta-suave);
+}
+.preco-colecao strong { font-weight: 400; color: var(--tinta); letter-spacing: 0.06em; }
+
+/* ---------- Cabeçalho das páginas internas ---------- */
+.cabecalho {
+  display: flex; justify-content: space-between;
+  font-size: 0.66rem; letter-spacing: 0.26em; text-transform: uppercase; color: var(--areia);
+  padding-bottom: 14px; border-bottom: 1px solid var(--linha-fina);
+  margin-bottom: 36px;
+}
+.intro-curta { margin-bottom: 32px; }
+.intro-curta .titulo-secao { margin-bottom: 6px; }
+.intro-curta strong { font-weight: 400; }
+
+/* ---------- Produto ---------- */
+.produto {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 40px;
+  align-items: center;
+  padding: 28px 0;
+  border-bottom: 1px solid var(--linha-fina);
+}
+.produto:last-child { border-bottom: 0; }
+.produto-foto img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.produto-tipo { font-size: 0.66rem; letter-spacing: 0.24em; text-transform: uppercase; color: var(--areia); }
+.produto-nome {
+  font-family: var(--serif); font-weight: 400;
+  font-size: 2rem; line-height: 1.05;
+  margin: 6px 0 4px;
+}
+.produto-notas { font-family: var(--serif); font-style: italic; font-size: 1.12rem; color: var(--tinta-suave); line-height: 1.35; }
+.produto-frase { margin-top: 14px; font-size: 0.92rem; color: var(--tinta); }
+.produto-desc { margin-top: 10px; font-size: 0.8rem; color: var(--tinta-suave); }
+.produto-preco {
+  margin-top: 16px; font-family: var(--sans); font-weight: 400;
+  font-size: 1rem; letter-spacing: 0.08em;
+}
+.produto-preco.grande { font-size: 1.3rem; margin-top: 22px; }
+
+/* Placeholder para produto ainda sem foto */
+.sem-foto {
+  aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
+  font-family: var(--serif); font-style: italic; font-size: 1.6rem; color: rgba(58, 55, 51, 0.55);
+}
+.tom-pomar { background: linear-gradient(160deg, #efe2cc 0%, #e3c9a2 100%); }
+.tom-mata  { background: linear-gradient(160deg, #e6e8dc 0%, #c9d0b8 100%); }
+
+/* ---------- Destaque (Natal) ---------- */
+.destaque { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; }
+.destaque-foto img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; }
+.destaque-texto .titulo-colecao { margin: 14px 0 22px; }
+.destaque-texto .nota { margin-top: 10px; }
+
+/* ---------- Contato ---------- */
+.contato {
+  min-height: 80vh; display: flex; flex-direction: column; justify-content: center; align-items: center;
+  text-align: center; background: var(--linho);
+}
+.contato-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.contato-logo { width: 110px; margin-bottom: 28px; }
+.canais { list-style: none; margin: 22px 0 18px; display: grid; gap: 14px; }
+.canais li { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.canal-rotulo { font-size: 0.66rem; letter-spacing: 0.26em; text-transform: uppercase; color: var(--areia); }
+.canais a { font-family: var(--serif); font-size: 1.45rem; border-bottom: 1px solid transparent; }
+.canais a:hover { border-bottom-color: var(--areia-clara); }
+.contato-frase {
+  position: absolute; bottom: 40px; left: 0; right: 0; text-align: center;
+  font-family: var(--serif); font-style: italic; font-size: 1.1rem; color: var(--tinta-suave);
+}
+
+/* ---------- Telas pequenas ---------- */
+@media (max-width: 680px) {
+  .page { padding: 56px 20px; }
+  .colecao-abertura { padding: 0 0 56px; }
+  .colecao-texto { padding: 36px 20px 0; }
+  .produto { grid-template-columns: 1fr; gap: 20px; }
+  .destaque { grid-template-columns: 1fr; gap: 28px; }
+  .capa-rodape, .contato-frase { bottom: 24px; }
+}
+
+/* ============================================================
+   IMPRESSÃO / PDF (A4 retrato, uma <section class="page"> por folha)
+   ============================================================ */
+@page { size: A4; margin: 0; }
+@media print {
+  html, body { background: var(--papel); }
+  .page {
+    width: 210mm; height: 297mm; max-width: none;
+    margin: 0; padding: 18mm 18mm 16mm;
+    border: 0; overflow: hidden;
+    break-after: page; page-break-after: always;
+  }
+  .page:last-of-type { break-after: auto; page-break-after: auto; }
+
+  .capa, .contato { min-height: 0; background: var(--linho); }
+  .capa-logo { width: 78mm; margin-bottom: 22mm; }
+  .capa-rodape, .contato-frase { bottom: 16mm; }
+
+  .abertura { justify-content: space-between; padding-top: 34mm; padding-bottom: 26mm; }
+
+  .colecao-abertura { padding: 0; display: flex; flex-direction: column; }
+  .hero img { aspect-ratio: auto; height: 158mm; }
+  .colecao-texto { padding: 16mm 18mm 0; }
+
+  .produtos { display: flex; flex-direction: column; }
+  .produtos .cabecalho { margin-bottom: 4mm; }
+  .produtos .intro-curta { margin: 2mm 0 0; }
+  .produtos .produto { flex: 1; padding: 0; gap: 9mm; grid-template-columns: 94mm 1fr; }
+  .produto-foto img, .sem-foto { width: 94mm; height: 70.5mm; aspect-ratio: auto; }
+  .produto-nome { font-size: 1.75rem; }
+
+  .destaque { gap: 11mm; grid-template-columns: 108mm 1fr; padding-left: 0; }
+  .destaque-foto img { height: 297mm; width: 108mm; aspect-ratio: auto; }
+  .destaque { padding-top: 0; padding-bottom: 0; }
+
+  a { text-decoration: none; }
+}
+
+/* Pedido pelo Instagram em destaque */
+.canais a.canal-principal { font-size: 2rem; }
+a.sublinhado { border-bottom: 1px solid var(--areia-clara); }
+.cabecalho { gap: 16px; }
+.cabecalho span:last-child { text-align: right; }
+.intro-curta strong, .preco-colecao strong { white-space: nowrap; }
