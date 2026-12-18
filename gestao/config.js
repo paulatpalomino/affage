@@ -9,6 +9,6 @@
 // As duas podem ficar públicas no GitHub: quem protege os dados é a RLS do banco.
 // NUNCA coloque aqui a chave "secret" nem a "service_role".
 window.AFFAGE_CONFIG = {
-  supabaseUrl: '',
-  supabaseKey: ''
+  supabaseUrl: 'https://muhnlugafcvzgqgamcym.supabase.co',
+  supabaseKey: 'sb_publishable_ckBcV3iHBzD0buZXMbrj4w_KGX3MjmP'
 };
