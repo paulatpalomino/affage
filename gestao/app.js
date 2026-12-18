@@ -357,20 +357,23 @@ TELAS.produtos = () => {
   </div>`;
 };
 
-function formProduto(p) {
+function formProduto(p, copiaDe) {
   const novo = !p;
-  p = p || { nome: '', linha: 'Vela', colecao: '', tamanho: '', rendimento: 1, minutos_lote: 0, margem: null, preco_venda: 0, estoque: 0, ativo: true, obs: '' };
-  const itens = novo ? [] : receitaDe(p.id).map((r) => ({ ...r }));
+  p = p || (copiaDe ? { ...copiaDe, id: undefined, nome: copiaDe.nome + ' (cópia)', estoque: 0, ativo: true }
+    : { nome: '', linha: 'Vela', colecao: '', tamanho: '', rendimento: 1, minutos_lote: 0, margem: null, preco_venda: 0, estoque: 0, ativo: true, obs: '' });
+  const itens = copiaDe ? receitaDe(copiaDe.id).map((r) => ({ insumo_id: r.insumo_id, quantidade: r.quantidade }))
+    : novo ? [] : receitaDe(p.id).map((r) => ({ ...r }));
   const ins = S.db.insumos.filter((i) => i.ativo || itens.some((r) => r.insumo_id === i.id)).sort((a, b) => a.nome.localeCompare(b.nome));
   modal.abrir(`
   <form id="f-produto" class="form">
-    <div class="form-topo"><h2>${novo ? 'Novo produto' : esc(p.nome)}</h2><button type="button" class="fechar" data-acao="fechar" aria-label="Fechar">×</button></div>
+    <div class="form-topo"><h2>${copiaDe ? 'Cópia de ' + esc(copiaDe.nome) : novo ? 'Novo produto' : esc(p.nome)}</h2><button type="button" class="fechar" data-acao="fechar" aria-label="Fechar">×</button></div>
     <div class="duas">
       ${campo('Nome', 'nome', p.nome, 'required')}
       ${campoSel('Linha', 'linha', opcoes(LINHAS, p.linha))}
       ${campo('Coleção', 'colecao', p.colecao || '', 'list="lista-colecoes"')}
       ${campo('Tamanho', 'tamanho', p.tamanho || '', 'placeholder="ex.: 100 g"')}
     </div>
+    ${copiaDe ? '<p class="ajuda">Receita, rendimento, tempo e preço vieram do original. Mude o nome e o que for diferente, e salve. O estoque começa em zero.</p>' : ''}
     <datalist id="lista-colecoes">${[...new Set(S.db.produtos.map((x) => x.colecao).filter(Boolean))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
 
     <h3>Receita de um lote</h3>
@@ -403,7 +406,7 @@ function formProduto(p) {
     <p class="ajuda">Mudar o estoque aqui serve para acertos (brinde, perda, contagem). No dia a dia, use Produção e Vendas, que fazem isso sozinhas.</p>
 
     <div class="form-botoes">
-      ${novo ? '' : '<button type="button" class="btn perigo" data-acao="produto-excluir">Excluir</button>'}
+      ${novo ? '' : '<button type="button" class="btn perigo" data-acao="produto-excluir">Excluir</button><button type="button" class="btn sec" data-duplicar>Duplicar</button>'}
       <button type="button" class="btn sec" data-acao="fechar">Cancelar</button>
       <button class="btn">Salvar</button>
     </div>
@@ -453,6 +456,7 @@ function formProduto(p) {
     });
     f.addEventListener('click', (e) => {
       const rem = e.target.dataset.kRem; if (rem !== undefined) { itens.splice(Number(rem), 1); desenhar(); }
+      if (e.target.hasAttribute('data-duplicar')) { formProduto(null, p); return; }
       if (e.target.dataset.usar) { f.preco_venda.value = Number(e.target.dataset.usar).toFixed(2).replace('.', ','); calcular(); }
       if (e.target.dataset.acao === 'produto-excluir') {
         if (confirm(`Excluir ${p.nome}? Só é possível se ainda não houver produção ou venda lançada.`))
