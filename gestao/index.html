@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f7f4ef">
+<title>Affage · Gestão</title>
+<link rel="icon" href="../assets/logo/logo_affage_compact.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/logo/logo_affage_compact.svg">
+<link rel="stylesheet" href="../assets/fonts.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topo">
+  <div class="topo-linha">
+    <a class="marca" href="#painel"><img src="../assets/logo/logo_affage_compact.svg" alt="Affage"><span>Gestão</span></a>
+    <div class="topo-usuario" id="usuario"></div>
+  </div>
+  <nav class="abas" id="abas" hidden>
+    <a href="#painel">Painel</a>
+    <a href="#produtos">Produtos e preço</a>
+    <a href="#insumos">Insumos</a>
+    <a href="#producao">Produção</a>
+    <a href="#vendas">Vendas</a>
+    <a href="#financeiro">Financeiro</a>
+    <a href="#ajustes">Ajustes</a>
+  </nav>
+</header>
+<div class="faixa-demo" id="faixa-demo" hidden>
+  Modo demonstração: os números são exemplos e ficam só neste navegador.
+  <button class="link" data-acao="demo-reset">Recomeçar exemplo</button>
+</div>
+<main id="app"><p class="carregando">Carregando…</p></main>
+<dialog id="modal"><div id="modal-corpo"></div></dialog>
+<div id="aviso" class="aviso" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
