@@ -244,3 +244,40 @@ a.sublinhado { border-bottom: 1px solid var(--areia-clara); }
 .cabecalho { gap: 16px; }
 .cabecalho span:last-child { text-align: right; }
 .intro-curta strong, .preco-colecao strong { white-space: nowrap; }
+
+/* ============================================================
+   COLEÇÕES (identidade aprovada em 20/12/2026)
+   Entre Momentos: fio areia · Memórias Afetivas: tarja vinho no alto
+   Janela Aberta: faixa verde musgo na base (horizonte)
+   Sensações: círculo na cor da família (frescor, maciez, calor)
+   ============================================================ */
+[data-colecao] { --cor: var(--areia); }
+[data-colecao="memorias"]  { --cor: #7b4a5c; --cor-texto: #6a3e4f; }
+[data-colecao="janela"]    { --cor: #5f6e55; --cor-texto: #4f5c47; }
+[data-colecao="memorias"] .eyebrow,
+[data-colecao="janela"] .eyebrow,
+[data-colecao="memorias"] .cabecalho span:first-child,
+[data-colecao="janela"] .cabecalho span:first-child { color: var(--cor-texto); }
+
+.colecao-abertura .hero { position: relative; }
+[data-colecao="memorias"].colecao-abertura .hero::before,
+[data-colecao="janela"].colecao-abertura .hero::after {
+  content: ""; position: absolute; left: 0; right: 0; height: 12px; background: var(--cor);
+}
+[data-colecao="memorias"].colecao-abertura .hero::before { top: 0; }
+[data-colecao="janela"].colecao-abertura .hero::after { bottom: 0; }
+[data-colecao="entre"] .colecao-texto .titulo-colecao::after,
+[data-colecao="memorias"] .colecao-texto .titulo-colecao::after,
+[data-colecao="janela"] .colecao-texto .titulo-colecao::after {
+  content: ""; display: block; width: 64px; height: 2px; margin-top: 18px; background: var(--cor);
+}
+[data-colecao="memorias"] .produtos .cabecalho,
+[data-colecao="memorias"].produtos .cabecalho { border-top: 4px solid var(--cor); padding-top: 10px; }
+[data-colecao="janela"].produtos .cabecalho { border-bottom: 2px solid var(--cor); }
+[data-colecao="memorias"].destaque .destaque-texto .titulo-colecao::after {
+  content: ""; display: block; width: 64px; height: 2px; margin-top: 18px; background: var(--cor);
+}
+@media print {
+  [data-colecao="memorias"].colecao-abertura .hero::before,
+  [data-colecao="janela"].colecao-abertura .hero::after { height: 3.5mm; }
+}
