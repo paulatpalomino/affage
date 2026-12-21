@@ -18,7 +18,7 @@ const CANAIS = ['Instagram', 'WhatsApp', 'Presencial', 'Feira', 'Encomenda', 'Ou
 const PAGAMENTOS = ['Pix', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Outro'];
 const CATEGORIAS_DESPESA = ['Frete e correio', 'Feira e eventos', 'Marketing', 'Equipamento e ferramenta',
   'Taxas e tarifas', 'Assinaturas', 'Outro'];
-const TABELAS = ['parametros', 'insumos', 'produtos', 'receita_itens', 'compras', 'producoes', 'vendas', 'despesas', 'membros'];
+const TABELAS = ['parametros', 'insumos', 'produtos', 'receita_itens', 'compras', 'producoes', 'vendas', 'despesas', 'membros', 'caixa'];
 
 /* ---------------------------------------------------------------------
    Utilidades
@@ -134,12 +134,13 @@ const Demo = {
     if (!this.d) this.d = exemplo();
   },
   salvar() { localStorage.setItem(DEMO_KEY, JSON.stringify(this.d)); },
-  async listar(t) { return JSON.parse(JSON.stringify(this.d.tabelas[t])); },
+  async listar(t) { return JSON.parse(JSON.stringify(this.d.tabelas[t] || [])); },
   async inserir(t, row) {
     const T = this.d.tabelas;
+    T[t] = T[t] || [];
     row = { ...row };
     if (t !== 'membros') row.id = ++this.d.seq;
-    if (['compras', 'producoes', 'vendas', 'despesas'].includes(t)) { row.criado_por = S.email; row.criado_em = new Date().toISOString(); }
+    if (['compras', 'producoes', 'vendas', 'despesas', 'caixa'].includes(t)) { row.criado_por = S.email; row.criado_em = new Date().toISOString(); }
     if (t === 'receita_itens' && T.receita_itens.some((r) => r.produto_id === row.produto_id && r.insumo_id === row.insumo_id))
       throw new Error('Esse insumo já está na receita.');
     if (t === 'producoes' || t === 'vendas') row.custo_unitario = this.custo(row.produto_id);
@@ -192,7 +193,7 @@ const Demo = {
 const db = () => (S.modo === 'demo' ? Demo : Remoto);
 
 async function recarregar(tabelas = TABELAS) {
-  const res = await Promise.all(tabelas.map((t) => db().listar(t).catch((e) => { if (t === 'membros') return []; throw e; })));
+  const res = await Promise.all(tabelas.map((t) => db().listar(t).catch((e) => { if (t === 'membros') return []; if (t === 'caixa') { S.semCaixa = true; return []; } throw e; })));
   tabelas.forEach((t, i) => {
     S.db[t] = res[i].map((r) => {
       const o = { ...r };
@@ -255,6 +256,7 @@ function exemplo() {
       ],
       despesas: [{ id: 450, data: m + '-03', descricao: 'Frete de insumos (exemplo)', categoria: 'Frete e correio', valor: 38 }],
       membros: [{ email: 'voce@exemplo.com', nome: 'Você', admin: true }],
+      caixa: [],
     },
   };
 }
@@ -313,7 +315,7 @@ TELAS.painel = () => {
   <div class="numeros">
     ${numero('Vendas do mês', R(f.liquida), `${N(f.unidades, 0)} unidade(s)`)}
     ${numero('Lucro estimado', R(f.lucro), 'depois de pagar sua hora', f.lucro < 0 ? 'neg' : '')}
-    ${numero('Caixa do mês', R(f.caixa), 'entrou menos saiu', f.caixa < 0 ? 'neg' : '')}
+    ${(() => { const c = saldoCaixa(); return c.contagem ? numero('Saldo em caixa', R(c.saldo), 'desde a contagem de ' + dataBR(c.contagem.data), c.saldo < 0 ? 'neg' : '') : numero('Caixa do mês', R(f.caixa), 'entrou menos saiu', f.caixa < 0 ? 'neg' : ''); })()}
   </div>
   <section class="cartao">
     <h2>Pede atenção</h2>
@@ -770,6 +772,65 @@ function financeiroMes(m) {
   const unidades = vs.reduce((s, v) => s + v.quantidade, 0);
   return { vs, bruto, desconto, taxas, liquida, cmv, despesas, compras, unidades, lucro: liquida - cmv - despesas, caixa: liquida - compras - despesas };
 }
+// Saldo de caixa: parte da contagem mais recente e soma o que aconteceu DEPOIS do dia dela.
+function saldoCaixa() {
+  const cx = (S.db.caixa || []).slice().sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id);
+  const contagem = cx.filter((c) => c.tipo === 'Contagem').pop() || null;
+  const desde = contagem ? contagem.data : '';
+  const depois = (x) => x.data > desde;
+  const entradas = S.db.vendas.filter(depois).reduce((s, v) => s + v.quantidade * v.preco_unitario - v.desconto - v.taxa, 0);
+  const compras = S.db.compras.filter(depois).reduce((s, c) => s + Number(c.valor_total), 0);
+  const despesas = S.db.despesas.filter(depois).reduce((s, d) => s + Number(d.valor), 0);
+  const aportes = cx.filter((c) => c.tipo === 'Aporte' && depois(c)).reduce((s, c) => s + Number(c.valor), 0);
+  const retiradas = cx.filter((c) => c.tipo === 'Retirada' && depois(c)).reduce((s, c) => s + Number(c.valor), 0);
+  const base = contagem ? Number(contagem.valor) : 0;
+  return { contagem, base, entradas, compras, despesas, aportes, retiradas, saldo: base + entradas + aportes - compras - despesas - retiradas, lista: cx.reverse() };
+}
+function cartaoCaixa() {
+  if (S.semCaixa) return `<section class="cartao"><h2>Saldo em caixa</h2><p class="ajuda">Para usar o saldo de caixa, rode uma vez no SQL Editor do Supabase o arquivo <b>gestao/supabase/migracoes/2026-12-21-caixa.sql</b> e recarregue a página.</p></section>`;
+  const c = saldoCaixa();
+  return `<section class="cartao">
+    <div class="cabeca com-acao" style="margin:0 0 .4rem"><h2>Saldo em caixa</h2>
+      <div class="botoes"><button class="btn sec pequeno" data-acao="caixa-mov">Aporte ou retirada</button><button class="btn pequeno" data-acao="caixa-contar">Informar saldo do caixa</button></div></div>
+    <p class="saldo ${c.saldo < 0 ? 'neg' : ''}">${R(c.saldo)}</p>
+    ${c.contagem ? `<div class="dre">
+      <span>Contagem de ${dataBR(c.contagem.data)}</span><b>${R(c.base)}</b>
+      <span>+ Vendas recebidas depois</span><b>${R(c.entradas)}</b>
+      ${c.aportes ? `<span>+ Aportes</span><b>${R(c.aportes)}</b>` : ''}
+      <span>− Compras de insumos</span><b>${R(c.compras)}</b>
+      <span>− Outras despesas</span><b>${R(c.despesas)}</b>
+      ${c.retiradas ? `<span>− Retiradas</span><b>${R(c.retiradas)}</b>` : ''}
+    </div>` : '<p class="ajuda">Ainda sem contagem: o saldo acima soma todo o histórico. Clique em "Informar saldo do caixa" e digite quanto há hoje.</p>'}
+    <p class="ajuda">A contagem vale para o fim daquele dia: entram no saldo só os lançamentos dos dias seguintes. Quando conferir o caixa de novo, informe outra contagem e o saldo recomeça dela.</p>
+    ${c.lista.length ? `<div class="tabela-rolagem"><table class="tabela">
+      <thead><tr><th>Data</th><th>Tipo</th><th class="dir">Valor</th><th></th></tr></thead>
+      <tbody>${c.lista.slice(0, 12).map((x) => `<tr><td>${dataBR(x.data)}</td><td>${esc(x.tipo)}${x.descricao ? `<br><small>${esc(x.descricao)}</small>` : ''}</td><td class="dir">${R(x.valor)}</td><td><button class="link" data-acao="excluir" data-tabela="caixa" data-id="${x.id}">excluir</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+  </section>`;
+}
+function formCaixa(contar) {
+  modal.abrir(`
+  <form id="f-caixa" class="form">
+    <div class="form-topo"><h2>${contar ? 'Informar saldo do caixa' : 'Aporte ou retirada'}</h2><button type="button" class="fechar" data-acao="fechar" aria-label="Fechar">×</button></div>
+    <p class="ajuda">${contar ? 'Digite quanto dinheiro da Affage existe hoje (conta, carteira, Pix). O saldo passa a partir deste valor.' : 'Aporte: dinheiro seu que entrou na Affage. Retirada: dinheiro que saiu da Affage para você.'}</p>
+    ${contar ? '<input type="hidden" name="tipo" value="Contagem">' : campoSel('Tipo', 'tipo', opcoes(['Aporte', 'Retirada'], 'Aporte'))}
+    <div class="duas">
+      ${campo('Data', 'data', hoje(), 'type="date" required')}
+      ${campoNum('Valor (R$)', 'valor', '', 'required')}
+    </div>
+    ${campo('Observação (opcional)', 'descricao', '')}
+    <div class="form-botoes"><button type="button" class="btn sec" data-acao="fechar">Cancelar</button><button class="btn">Salvar</button></div>
+  </form>`, (el) => {
+    const f = $('#f-caixa', el);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const d = dadosForm(f); const row = { tipo: d.tipo, data: d.data, valor: num(d.valor), descricao: d.descricao.trim() || null };
+      if (!(row.valor >= 0)) return aviso('Informe o valor.', true);
+      const ok = await gravar(() => db().inserir('caixa', row), contar ? 'Saldo do caixa registrado' : 'Lançamento salvo');
+      if (ok) modal.fechar();
+    });
+  });
+}
+
 let mesFin = null;
 TELAS.financeiro = () => {
   mesFin = mesFin || mesAtual();
@@ -784,6 +845,7 @@ TELAS.financeiro = () => {
     <div><p class="eyebrow">Resumo</p><h1>Financeiro</h1></div>
     <button class="btn" data-acao="nova-despesa">Registrar despesa</button>
   </section>
+  ${cartaoCaixa()}
   ${seletorMes('mes-fin', mesFin)}
   <section class="cartao">
     <h2>${esc(mesBR(mesFin))}</h2>
@@ -905,13 +967,15 @@ document.addEventListener('click', async (e) => {
     case 'nova-producao': formProducao(); break;
     case 'nova-compra': formCompra(); break;
     case 'nova-despesa': formDespesa(); break;
+    case 'caixa-contar': formCaixa(true); break;
+    case 'caixa-mov': formCaixa(false); break;
     case 'produto-novo': formProduto(); break;
     case 'produto-abrir': formProduto(produto(id)); break;
     case 'insumo-novo': formInsumo(); break;
     case 'insumo-abrir': formInsumo(insumo(id)); break;
     case 'excluir': {
-      const nomes = { compras: 'esta compra', producoes: 'esta produção', vendas: 'esta venda', despesas: 'esta despesa' };
-      if (confirm(`Excluir ${nomes[el.dataset.tabela]}? O efeito no estoque será desfeito.`)) gravar(() => db().excluir(el.dataset.tabela, id), 'Lançamento excluído');
+      const nomes = { compras: 'esta compra', producoes: 'esta produção', vendas: 'esta venda', despesas: 'esta despesa', caixa: 'este lançamento de caixa' };
+      if (confirm(`Excluir ${nomes[el.dataset.tabela]}? ${el.dataset.tabela === 'caixa' ? '' : 'O efeito no estoque será desfeito.'}`)) gravar(() => db().excluir(el.dataset.tabela, id), 'Lançamento excluído');
       break;
     }
     case 'membro-excluir':
