@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Loja Affage (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável da loja online de velas aromáticas Affage Bem Estar, em português. Vitrine por coleções, página de cada vela, sacola, fechamento do pedido com pagamento simulado, acompanhamento e uma tela de bastidores que mostra estoque e vendas mudando. Fotos quentes de velas, fundo linho, letras Cormorant e Jost.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="img/logo_affage_compact.svg" type="image/svg+xml">
+<link rel="stylesheet" href="loja.css">
+</head>
+<body>
+<a class="pular" href="#conteudo" id="pular">Ir para o conteúdo</a>
+<div class="tira"><p>Protótipo: nenhum pagamento é real.</p><a href="#bastidores">Ver os bastidores</a></div>
+<header class="topo">
+  <a href="#inicio" class="marca" aria-label="Affage, página inicial"><img src="img/logo_affage_black.svg" alt="Affage Bem Estar"></a>
+  <nav aria-label="Principal">
+    <a href="#velas">Velas</a>
+    <a href="#politicas">Entrega e trocas</a>
+    <a href="#sacola" class="ver-sacola">Sacola <span id="conta">0</span></a>
+  </nav>
+</header>
+<main id="conteudo" tabindex="-1"><p class="miolo">Abrindo a loja.</p></main>
+<footer class="rodape">
+  <div>
+    <img src="img/logo_affage_white.svg" alt="Affage Bem Estar">
+    <p class="fala">Um gesto. Uma pausa. Só isso.</p>
+  </div>
+  <div>
+    <h2>Atendimento</h2>
+    <p><a href="https://instagram.com/affage.bemestar">@affage.bemestar</a><br>affage.bemestar@gmail.com</p>
+  </div>
+  <div>
+    <h2>Quem vende</h2>
+    <p>Nome, CPF ou CNPJ e endereço entram aqui antes de a loja abrir. A lei pede esses dados em lugar visível.</p>
+  </div>
+</footer>
+<div id="aviso" role="status" aria-live="polite"></div>
+<script src="produtos.js"></script>
+<script src="loja.js"></script>
+</body>
+</html>

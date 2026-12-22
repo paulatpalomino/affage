@@ -1,0 +1,60 @@
+-- Testes de segurança e de conta da loja. Rodar só em banco de teste (ver testar.sh).
+\set ON_ERROR_STOP on
+create or replace function pg_temp.confere(ok boolean, nome text) returns void language plpgsql as
+  $$ begin if ok is not true then raise exception 'FALHOU: %', nome; end if; raise notice 'ok: %', nome; end $$;
+create or replace function pg_temp.recusa(comando text, nome text) returns void language plpgsql as $$
+begin
+  begin execute comando; exception when others then raise notice 'ok: % (%)', nome, sqlerrm; return; end;
+  raise exception 'FALHOU, passou quando devia recusar: %', nome;
+end $$;
+
+insert into public.produtos (nome, preco_venda, estoque) values ('Acolher', 69.90, 2), ('Aprofundar', 69.90, 0), ('Oculta', 10, 9);
+insert into public.loja_produtos values ('acolher', 1, true), ('aprofundar', 2, true), ('oculta', 3, false);
+insert into public.membros values ('membro@teste.com', 'Membro', false);
+\set cli '{"nome":"Cliente Teste","email":"c@exemplo.com","contato":"@c","cep":"01000-000","rua":"Rua X, 1","cidade":"São Paulo","uf":"sp"}'
+
+-- Visitante
+set role anon;
+select pg_temp.confere((select count(*) from public.loja_vitrine()) = 2, 'visitante vê só as velas publicadas');
+select pg_temp.recusa('select * from public.produtos', 'visitante não lê produtos e custos');
+select pg_temp.recusa('select * from public.pedidos', 'visitante não lê pedidos');
+select pg_temp.recusa('select * from public.vendas', 'visitante não lê vendas');
+select pg_temp.recusa($$select public.loja_confirmar_pagamento(1,'x',1,0,'Pix')$$, 'visitante não confirma pagamento');
+select pg_temp.recusa($$select * from public.loja_criar_pedido('{}','[]','PAC',0)$$, 'visitante não cria pedido direto no banco');
+select pg_temp.recusa('select public.loja_cancelar_pedido(1)', 'visitante não cancela pedido');
+reset role;
+
+-- Servidor
+set role service_role;
+create temp table t as select * from public.loja_criar_pedido(:'cli', '[{"slug":"acolher","q":3,"preco":0.01},{"slug":"aprofundar","q":2}]', 'PAC', 27.90);
+select pg_temp.confere((select total from t) = 377.40, 'preço vem do banco, não do navegador');
+select pg_temp.recusa(format($$select * from public.loja_criar_pedido(%L, '[{"slug":"oculta","q":1}]', 'PAC', 1)$$, :'cli'), 'vela fora de venda é recusada');
+select pg_temp.recusa(format($$select * from public.loja_criar_pedido(%L, '[{"slug":"acolher","q":-1}]', 'PAC', 1)$$, :'cli'), 'quantidade negativa é recusada');
+select pg_temp.recusa(format($$select * from public.loja_criar_pedido(%L, '[{"slug":"acolher","q":1}]', 'PAC', -50)$$, :'cli'), 'frete negativo é recusado');
+select pg_temp.recusa('select public.loja_confirmar_pagamento(1, ''mp1'', 1.00, 0, ''Pix'')', 'valor pago diferente é recusado');
+select pg_temp.confere(public.loja_confirmar_pagamento(1, 'mp1', 377.40, 18.87, 'Pix') = 'producao', 'pagamento confirmado, com encomenda');
+select pg_temp.confere(public.loja_confirmar_pagamento(1, 'mp1', 377.40, 18.87, 'Pix') = 'producao', 'aviso repetido é aceito');
+select pg_temp.recusa('select public.loja_confirmar_pagamento(1, ''mp2'', 377.40, 0, ''Pix'')', 'segundo pagamento é recusado');
+reset role;
+select pg_temp.confere((select count(*) = 2 and sum(taxa) = 18.87 from public.vendas where pedido_id = 1), 'uma venda por vela, taxa fecha no centavo');
+select pg_temp.confere((select array_agg(estoque order by id) from public.produtos) = '{-1,-2,9}', 'estoque baixou uma vez só');
+select pg_temp.confere((select array_agg(encomenda order by produto_id) from public.pedido_itens) = '{1,2}', 'encomenda separada da pronta entrega');
+
+-- Logado, mas fora da lista de membros
+set role authenticated;
+set request.jwt.claims = '{"email":"estranho@teste.com"}';
+select pg_temp.confere((select count(*) from public.pedidos) = 0, 'quem não é membro não vê pedidos');
+select pg_temp.recusa('select public.loja_avancar_pedido(1)', 'quem não é membro não muda pedido');
+select pg_temp.recusa('select public.loja_confirmar_pagamento(1,''x'',1,0,''Pix'')', 'pessoa logada não confirma pagamento');
+-- Membro
+set request.jwt.claims = '{"email":"membro@teste.com"}';
+select pg_temp.confere((select count(*) from public.pedidos) = 1, 'membro vê pedidos');
+select pg_temp.recusa('update public.pedidos set total = 1', 'membro não altera o total');
+select pg_temp.confere(public.loja_avancar_pedido(1) = 'separacao', 'membro avança o pedido');
+reset role;
+
+set role service_role;
+select public.loja_cancelar_pedido(1);
+reset role;
+select pg_temp.confere((select array_agg(estoque order by id) from public.produtos) = '{2,0,9}', 'cancelar devolve o estoque');
+select pg_temp.confere((select count(*) from public.vendas) = 0, 'cancelar tira as vendas');

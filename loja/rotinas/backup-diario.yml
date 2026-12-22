@@ -1,0 +1,44 @@
+# Vai para .github/workflows/backup-diario.yml de um repositório PRIVADO (affage-backup),
+# junto de backup.sh e simula-supabase.sql. Nunca neste repositório, que é público.
+# Segredos do repositório: BANCO_URL (texto do "Session pooler" no Supabase).
+# Variável do repositório: CHAVE_PUBLICA (começa com age1).
+name: Backup diário
+on:
+  schedule:
+    - cron: '17 7 * * *'   # 4h17 em Brasília
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: backup
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      teste:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: teste }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar cliente do PostgreSQL 17 e age
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq age postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -yq postgresql-client-17
+      - name: Copiar, restaurar para conferir e cifrar
+        env:
+          BANCO_URL: ${{ secrets.BANCO_URL }}
+          CHAVE_PUBLICA: ${{ vars.CHAVE_PUBLICA }}
+          TESTE_URL: postgresql://postgres:teste@localhost:5432/postgres
+        run: |
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          bash backup.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: affage-${{ github.run_id }}
+          path: saida/
+          retention-days: 35
+          if-no-files-found: error
