@@ -281,3 +281,14 @@ a.sublinhado { border-bottom: 1px solid var(--areia-clara); }
   [data-colecao="memorias"].colecao-abertura .hero::before,
   [data-colecao="janela"].colecao-abertura .hero::after { height: 3.5mm; }
 }
+
+/* Sensações: círculo na cor da família (frescor, maciez, calor) */
+[data-colecao="sensacoes"] { --cor: #a3593d; --cor-texto: #8a4a32; }
+[data-colecao="sensacoes"] .eyebrow { color: var(--cor-texto); }
+[data-colecao="sensacoes"] .destaque-texto .titulo-colecao::after {
+  content: ""; display: block; width: 64px; height: 2px; margin-top: 18px;
+  background: linear-gradient(90deg, #617f8e 0 33%, #b8968a 33% 66%, #a3593d 66%);
+}
+.sensacao-item { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--linha-fina); }
+.familia { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; vertical-align: 0; }
+.familia-frescor { background: #617f8e; } .familia-maciez { background: #b8968a; } .familia-calor { background: #a3593d; }
