@@ -1,126 +1,234 @@
-/* Loja Affage, protótipo navegável.
-   Tudo fica no navegador de quem abriu (localStorage). Não fala com o
-   sistema de gestão nem com o Mercado Pago. A conta de estoque e de vendas
-   repete a regra do banco real (gestao/supabase/schema.sql):
-   cada venda baixa o estoque do produto, que pode ficar negativo em encomenda. */
-{
-const PRODUTOS = window.AFFAGE_PRODUTOS, COLECOES = window.AFFAGE_COLECOES, REGRAS = window.AFFAGE_REGRAS, FRETE = window.AFFAGE_FRETE;
+/* Loja Affage, protótipo navegável: a parte do cliente.
+   A administração simulada está em bastidores.js; os textos e exemplos, em produtos.js.
+   Tudo fica no navegador de quem abriu (localStorage). Não fala com o sistema de
+   gestão nem com o Mercado Pago. Valores em centavos. */
+window.Loja = (() => {
+const PRODUTOS = window.AFFAGE_PRODUTOS, COLECOES = window.AFFAGE_COLECOES;
 const CHAVE = 'affage-loja-prototipo-v1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const R = (centavos) => moeda.format(centavos / 100);
-const dataBR = (iso) => new Date(iso).toLocaleDateString('pt-BR');
+const dois = (n) => String(n).padStart(2, '0');
+const local = (d) => `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}T${dois(d.getHours())}:${dois(d.getMinutes())}`;
+const dataBR = (d) => new Date(d).toLocaleDateString('pt-BR');
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const uteis = (n) => plural(n, 'dia útil', 'dias úteis');
 const vela = (id) => PRODUTOS.find((p) => p.id === id);
 const colecao = (id) => COLECOES.find((c) => c.id === id);
-const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 /* ---------- Estado ---------- */
-const novo = () => ({ sacola: {}, pedidos: [], estoque: Object.fromEntries(PRODUTOS.map((p) => [p.id, p.estoque])), cliente: {}, entrega: 'pac', pagamento: 'Pix' });
+const dia = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return local(d).slice(0, 10) + 'T00:00'; };
+const novo = () => ({ sacola: {}, pedidos: [], estoque: Object.fromEntries(PRODUTOS.map((p) => [p.id, p.estoque])), cliente: {}, entrega: 'pac', pagamento: 'Pix', hoje: '', ...window.AFFAGE_PADRAO(dia) });
 function carregar() {
   try {
     const s = { ...novo(), ...JSON.parse(localStorage.getItem(CHAVE) || '{}') };
     for (const p of PRODUTOS) if (!Number.isFinite(s.estoque[p.id])) s.estoque[p.id] = p.estoque;
-    for (const id of Object.keys(s.sacola)) if (!vela(id)) delete s.sacola[id];
     return s;
   } catch { return novo(); }
 }
 let S = carregar();
-let qtdDetalhe = 1, erros = {}, zerando = false;
-const guardar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(S)); } catch { /* sem armazenamento: segue só na memória */ } };
+let qtdDetalhe = 1, erros = {}, busca = '';
+// Devolve false se não couber (foto grande demais, por exemplo)
+const guardar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(S)); return true; } catch { return false; } };
 
-const itensSacola = () => Object.entries(S.sacola).map(([id, q]) => ({ id, q }));
+/* ---------- Data, preço e promoção ---------- */
+const agora = () => (S.hoje ? new Date(S.hoje) : new Date());
+const situacao = (x) => {   // vale para promoção e banner
+  if (!x.ativo) return 'pausada';
+  const t = local(agora());
+  if (x.inicio && t < x.inicio) return 'agendada';
+  if (x.fim && t >= x.fim) return 'encerrada';
+  return 'no ar';
+};
+const noAr = (x) => situacao(x) === 'no ar';
+const kit = (id) => S.kits.find((k) => k.id === id);
+// Uma vela ou um kit, no mesmo formato
+function item(id) {
+  const p = vela(id); if (p) return { ...p, velas: { [id]: 1 }, link: 'vela-' + id };
+  const k = kit(id); if (!k) return null;
+  const velas = Object.fromEntries(Object.entries(k.velas).filter(([v, q]) => vela(v) && q > 0));
+  return { ...k, velas, ehKit: true, link: id, preco: Object.entries(velas).reduce((s, [v, q]) => s + vela(v).preco * q, 0) };
+}
+const aplicar = (base, tipo, valor) => Math.max(100, tipo === 'pct' ? Math.round(base * (1 - valor / 100)) : tipo === 'reais' ? base - valor : valor);
+/* Promoções não se somam: vale o menor preço no ar. Um kit nunca custa mais do que as velas dele separadas. */
+function preco(id) {
+  const i = item(id), cheio = i.preco; let valor = cheio, promo = null;
+  if (i.ehKit) {
+    if (i.valor) valor = Math.min(cheio, aplicar(cheio, i.tipo, i.valor));
+    valor = Math.min(valor, Object.entries(i.velas).reduce((s, [v, q]) => s + preco(v).valor * q, 0));
+  }
+  const base = valor;
+  for (const p of S.promocoes) {
+    const serve = p.alvo === 'item:' + id || (!i.ehKit && (p.alvo === 'todas' || p.alvo === 'colecao:' + i.colecao));
+    if (!serve || !noAr(p)) continue;
+    const v = aplicar(base, p.tipo, p.valor);
+    if (v < valor) { valor = v; promo = p; }
+  }
+  return { cheio, valor, promo };
+}
+
+/* ---------- Estoque e prazo ---------- */
+const itensSacola = () => Object.entries(S.sacola).filter(([id]) => item(id)).map(([id, q]) => ({ id, q }));
 const contar = (itens) => itens.reduce((n, i) => n + i.q, 0);
-const somar = (itens) => itens.reduce((n, i) => n + i.q * (i.preco ?? vela(i.id).preco), 0);
-const pronta = (id) => Math.max(0, S.estoque[id]);
-const encomendar = (id, q) => Math.max(0, q - pronta(id));
-const prazo = REGRAS.prazoEncomendaDias;
-
-function disponibilidade(id, q = 1) {
-  const falta = encomendar(id, q);
-  if (!falta) return 'Pronta entrega';
-  if (falta === q) return `Por encomenda: feita em até ${prazo} dias úteis`;
-  return `${q - falta} à pronta entrega e ${falta} por encomenda, em até ${prazo} dias úteis`;
-}
-
-let relogioAviso;
-function avisar(msg, link = '') {
-  const a = $('#aviso'); a.innerHTML = esc(msg) + link; a.classList.add('on');
-  clearTimeout(relogioAviso); relogioAviso = setTimeout(() => a.classList.remove('on'), 3200);
-}
-
-/* ---------- Vendas, no formato da gestão: uma linha por produto ---------- */
-function criarVendas(p) {
-  const taxaTotal = Math.round(p.total * REGRAS.taxaExemplo);
-  const base = somar(p.itens); let resta = taxaTotal;
-  return p.itens.map((i, n) => {
-    const taxa = n === p.itens.length - 1 ? resta : Math.round(taxaTotal * i.q * i.preco / base);
-    resta -= taxa;
-    return { data: new Date().toISOString(), produto: i.id, q: i.q, preco: i.preco, taxa };
+const contarVelas = (itens) => itens.reduce((n, i) => n + i.q * Object.values(item(i.id).velas).reduce((a, b) => a + b, 0), 0);
+const somar = (itens) => itens.reduce((n, i) => n + i.q * (i.preco ?? preco(i.id).valor), 0);
+// Reparte o estoque pela sacola inteira: a mesma vela pode estar sozinha e em um kit
+function comFalta(itens) {
+  const resta = { ...S.estoque };
+  return itens.map((i) => {
+    let falta = 0;
+    for (const [v, q] of Object.entries(item(i.id).velas)) {
+      const tem = Math.max(0, resta[v]), quer = q * i.q;
+      falta += Math.max(0, quer - tem); resta[v] = tem - Math.min(tem, quer);
+    }
+    return { ...i, falta };
   });
+}
+const FERIADOS = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'];   // nacionais de data fixa
+function somarUteis(de, n) {
+  const d = new Date(de);
+  while (n > 0) { d.setDate(d.getDate() + 1); if (d.getDay() % 6 && !FERIADOS.includes(local(d).slice(5, 10))) n--; }
+  return d;
+}
+const preparo = (falta) => (falta ? S.envio.confeccao : 0) + S.envio.postagem;
+function disponibilidade(falta, total) {
+  const { confeccao, postagem } = S.envio;
+  if (!falta) return `Pronta entrega: postada em até ${uteis(postagem)}`;
+  return `${falta === total ? 'Por encomenda' : `${plural(falta, 'vela', 'velas')} por encomenda`}: confecção em até ${uteis(confeccao)}, mais ${uteis(postagem)} para postar`;
+}
+const pacote = (itens) => window.AFFAGE_PACOTE(contarVelas(itens), S.envio);
+function fretes(itens = itensSacola()) {
+  if (!itens.length) return [];
+  const prep = preparo(comFalta(itens).some((i) => i.falta));
+  return window.AFFAGE_FRETE(S.cliente.cep, pacote(itens)).map((f) => ({ ...f, prazo: prep + f.dias, previsao: somarUteis(agora(), prep + f.dias).toISOString() }));
+}
+const chegada = (f) => `Chega até ${dataBR(f.previsao)} (${uteis(f.prazo)})`;
+function passoAPasso(falta, dias) {
+  const { confeccao, postagem } = S.envio;
+  return `${falta ? `confecção em até ${uteis(confeccao)}, ` : ''}postagem em até ${uteis(postagem)} e Correios em até ${uteis(dias)}`;
+}
+
+/* ---------- Pedido e vendas, no formato da gestão: uma linha por vela ----------
+   preço cheio na coluna de preço; promoção e desconto do kit na coluna de desconto */
+function repartir(total, pesos) {
+  const soma = pesos.reduce((a, b) => a + b, 0); let resta = total;
+  return pesos.map((p, n) => { const v = n === pesos.length - 1 ? resta : Math.round(total * p / soma); resta -= v; return v; });
+}
+function criarVendas(p) {
+  const linhas = p.itens.flatMap((i) => {
+    const partes = Object.entries(i.velas || { [i.id]: 1 }).map(([v, q]) => ({ produto: v, q: q * i.q, preco: i.cheios?.[v] ?? i.preco, kit: i.ehKit ? i.nome : '' }));
+    const bruto = partes.map((x) => x.q * x.preco);
+    const desc = repartir(bruto.reduce((a, b) => a + b, 0) - i.preco * i.q, bruto);
+    return partes.map((x, n) => ({ ...x, desconto: desc[n], data: agora().toISOString() }));
+  });
+  const taxas = repartir(Math.round(p.total * window.AFFAGE_TAXA_EXEMPLO), linhas.map((l) => l.q * l.preco - l.desconto));
+  return linhas.map((l, n) => ({ ...l, taxa: taxas[n] }));
 }
 function aprovar(p) {
   if (p.situacao !== 'aguardando') return;
-  p.itens.forEach((i) => { i.encomenda = encomendar(i.id, i.q); S.estoque[i.id] -= i.q; });
+  const falta = comFalta(p.itens.filter((i) => item(i.id)));
+  p.itens.forEach((i) => { i.encomenda = falta.find((f) => f.id === i.id)?.falta || 0; });
   p.vendas = criarVendas(p);
-  p.situacao = p.itens.some((i) => i.encomenda) ? 'producao' : 'separacao';
+  p.vendas.forEach((v) => { S.estoque[v.produto] -= v.q; });
+  const temFalta = p.itens.some((i) => i.encomenda);
+  p.previsao = somarUteis(agora(), preparo(temFalta) + p.entrega.dias).toISOString();
+  p.passos = passoAPasso(temFalta, p.entrega.dias);
+  p.situacao = temFalta ? 'producao' : 'separacao';
   S.sacola = {};
-}
-function cancelar(p) {
-  if (p.vendas?.length) p.itens.forEach((i) => { S.estoque[i.id] += i.q; });
-  p.vendas = []; p.situacao = 'cancelado';
 }
 const NOMES = { aguardando: 'Aguardando pagamento', producao: 'Em produção', separacao: 'Em separação', despachado: 'Postado nos Correios', entregue: 'Entregue', cancelado: 'Cancelado' };
 const caminho = (p) => ['aguardando', ...(p.itens.some((i) => i.encomenda) ? ['producao'] : []), 'separacao', 'despachado', 'entregue'];
-const proxima = (p) => { const c = caminho(p); return c[c.indexOf(p.situacao) + 1]; };
+const acharPedido = (n) => S.pedidos.find((p) => p.numero === Number(n));
+const nomeItem = (i) => i.nome || item(i.id)?.nome || 'Produto retirado';
 
 /* ---------- Pedaços ---------- */
-const cartao = (p) => `<li class="vela" data-colecao="${p.colecao}">
-  <a href="#vela-${p.id}"><div class="foto"><img src="img/${p.id}.jpg" width="720" height="900" loading="lazy" alt="${esc(p.alt)}"></div>
-  <h3>${esc(p.nome)}</h3>${p.notas ? `<p class="notas">${esc(p.notas)}</p>` : ''}
-  <p class="preco">${R(p.preco)}</p><p class="estado">${pronta(p.id) ? 'Pronta entrega' : 'Por encomenda'}</p></a>
-  <button class="botao vazado" data-levar="${p.id}" aria-label="Levar ${esc(p.nome)}">Levar</button></li>`;
+const fonte = (f) => (String(f).startsWith('data:') ? f : `img/${f}.jpg`);
+function foto(i, grande) {
+  const tam = grande ? '' : ' loading="lazy"';
+  if (!i.ehKit) return `<div class="foto"><img src="img/${i.id}.jpg" width="720" height="900"${tam} alt="${esc(i.alt)}"></div>`;
+  if (i.foto) return `<div class="foto"><img src="${esc(fonte(i.foto))}" width="720" height="900"${tam} alt="${esc(i.nome)}"></div>`;
+  const ids = Object.keys(i.velas).slice(0, 4);
+  return `<div class="foto mosaico n${ids.length}">${ids.map((v) => `<img src="img/${v}.jpg" width="720" height="900"${tam} alt="${esc(vela(v).nome)}">`).join('')}</div>`;
+}
+const mini = (id) => { const i = item(id); return i.ehKit ? (i.foto ? fonte(i.foto) : `img/${Object.keys(i.velas)[0]}.jpg`) : `img/${id}.jpg`; };
+function precoHTML(id, comPrazo) {
+  const { cheio, valor, promo } = preco(id);
+  return `<p class="preco">${valor < cheio ? `<span class="oculto">De </span><s>${R(cheio)}</s> <span class="oculto">por </span><b>${R(valor)}</b>` : R(valor)}</p>${promo && comPrazo ? `<p class="estado">Preço promocional até ${dataBR(new Date(new Date(promo.fim) - 1))}</p>` : ''}`;
+}
+const composicao = (i) => Object.entries(i.velas).map(([v, q]) => (q > 1 ? `${q} ` : '') + vela(v).nome).join(', ');
+function cartao(id) {
+  const i = item(id), falta = comFalta([{ id, q: 1 }])[0].falta;
+  return `<li class="vela" data-colecao="${i.colecao || 'kits'}">
+  <a href="#${i.link}">${foto(i)}<h3>${esc(i.nome)}</h3>${i.ehKit ? `<p class="estado">${esc(composicao(i))}</p>` : i.notas ? `<p class="notas">${esc(i.notas)}</p>` : ''}
+  ${precoHTML(id)}<p class="estado">${falta ? 'Por encomenda' : 'Pronta entrega'}</p></a>
+  <button class="botao vazado" data-comprar="${id}" aria-label="Comprar ${esc(i.nome)}">Comprar</button></li>`;
+}
+const grade = (ids) => `<ul class="grade">${ids.map(cartao).join('')}</ul>`;
 const seletor = (id, q, nome) => `<span class="qtd" role="group" aria-label="Quantidade de ${esc(nome)}"><button type="button" data-menos="${id}" aria-label="Diminuir">−</button><output>${q}</output><button type="button" data-mais="${id}" aria-label="Aumentar">+</button></span>`;
-const contas = (itens, entrega) => `<dl class="contas"><dt>Velas</dt><dd>${R(somar(itens))}</dd>${entrega ? `<dt>${esc(entrega.nome)}</dt><dd>${R(entrega.preco)}</dd><dt class="soma">Total</dt><dd class="soma">${R(somar(itens) + entrega.preco)}</dd>` : ''}</dl>`;
-
-const fretes = () => FRETE(S.cliente.cep, contar(itensSacola()));
-const chegada = (f) => `Até ${f.dias} dias úteis depois da postagem`;
+const contas = (itens, entrega) => `<dl class="contas"><dt>Produtos</dt><dd>${R(somar(itens))}</dd>${entrega ? `<dt>${esc(entrega.nome)}</dt><dd>${R(entrega.preco)}</dd><dt class="soma">Total</dt><dd class="soma">${R(somar(itens) + entrega.preco)}</dd>` : ''}</dl>`;
+const kitsNoAr = () => S.kits.filter((k) => k.ativo && Object.keys(item(k.id).velas).length);
 
 /* ---------- Telas ---------- */
 const T = {};
-T.inicio = () => `
-  <section class="abertura"><div>
-    <h1 tabindex="-1">Acender marca o início de um tempo que é seu.</h1>
-    <p>Velas aromáticas feitas à mão, com blend de cera de coco 100% vegetal e essência premium.</p>
-    <a class="botao" href="#velas">Ver as velas</a>
-  </div></section>
-  <nav class="miolo atalhos" id="velas" aria-label="Coleções">${COLECOES.map((c) => `<a data-colecao="${c.id}" href="#${c.id}">${c.nome}</a>`).join('')}</nav>
-  ${COLECOES.map((c) => `<section id="${c.id}" data-colecao="${c.id}">
-    <div class="faixa-colecao"><div class="miolo"><h2>${c.nome}</h2><div><p class="fala">${c.frase}</p><p>${c.texto}</p></div></div></div>
-    <ul class="grade miolo">${PRODUTOS.filter((p) => p.colecao === c.id).map(cartao).join('')}</ul></section>`).join('')}`;
+function banner(b, n, total) {
+  const Tag = n ? 'h2' : 'h1';
+  return `<section class="banner ${b.modelo === 'inteira' ? 'inteira' : 'dividido'}" data-cor="${esc(b.cor)}" aria-label="Destaque ${n + 1} de ${total}">
+    <img src="${esc(fonte(b.foto))}" alt=""><div><${Tag} class="titulo"${n ? '' : ' tabindex="-1"'}>${esc(b.titulo)}</${Tag}>${b.texto ? `<p>${esc(b.texto)}</p>` : ''}${b.botao ? `<a class="botao" href="#${esc(b.destino)}">${esc(b.botao)}</a>` : ''}</div></section>`;
+}
+T.inicio = () => {
+  const bs = S.banners.filter(noAr), dest = S.destaques.filter(vela), ks = kitsNoAr();
+  const promos = PRODUTOS.filter((p) => preco(p.id).promo).map((p) => p.id);
+  return `${bs.length ? `<div class="carrossel"><div class="banners" tabindex="${bs.length > 1 ? 0 : -1}" role="group" aria-label="Destaques da loja">${bs.map((b, n) => banner(b, n, bs.length)).join('')}</div>
+    ${bs.length > 1 ? `<div class="setas"><button type="button" data-seta="-1" aria-label="Destaque anterior">‹</button><span id="posicao">1 de ${bs.length}</span><button type="button" data-seta="1" aria-label="Próximo destaque">›</button></div>` : ''}</div>`
+    : '<div class="miolo" style="padding-bottom:0"><h1 tabindex="-1">Velas aromáticas</h1></div>'}
+  ${dest.length ? `<section class="miolo"><div class="cabeca"><h2>Em destaque</h2><a href="#velas">Ver todas as velas</a></div>${grade(dest)}</section>` : ''}
+  ${promos.length ? `<section class="promo"><div class="miolo"><div class="cabeca"><h2>Com preço promocional</h2></div>${grade(promos.slice(0, 8))}</div></section>` : ''}
+  <section class="colecoes" aria-label="Coleções">${COLECOES.map((c) => { const ps = PRODUTOS.filter((p) => p.colecao === c.id); return `<a href="#${c.id}" data-colecao="${c.id}"><img src="img/${ps[ps.length - 1].id}.jpg" alt="" width="720" height="900" loading="lazy"><div><h2>${c.nome}</h2><p class="fala">${c.frase}</p><p>${plural(ps.length, 'vela', 'velas')}</p></div></a>`; }).join('')}</section>
+  ${ks.length ? `<section class="miolo"><div class="cabeca"><h2>Kits</h2><a href="#kits">Ver todos os kits</a></div>${grade(ks.slice(0, 4).map((k) => k.id))}</section>` : ''}`;
+};
+T.colecao = (id) => {
+  const c = colecao(id);
+  return `<div class="faixa-colecao" data-colecao="${id}"><div class="miolo"><h1 tabindex="-1">${c.nome}</h1><div><p class="fala">${c.frase}</p><p>${c.texto}</p></div></div></div>
+    <section class="miolo">${grade(PRODUTOS.filter((p) => p.colecao === id).map((p) => p.id))}</section>`;
+};
+T.kits = () => `<section class="miolo"><h1 tabindex="-1">Kits</h1><p class="chamada">Velas que combinam entre si, para presentear ou para ter em casa.</p>
+  ${kitsNoAr().length ? grade(kitsNoAr().map((k) => k.id)) : '<p>Nenhum kit por enquanto.</p>'}</section>`;
+const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function resultado() {
+  const q = semAcento(busca).trim();
+  const ids = PRODUTOS.filter((p) => semAcento([p.nome, p.notas, colecao(p.colecao).nome].join(' ')).includes(q)).map((p) => p.id);
+  return `<p class="mudo" role="status" style="margin-bottom:22px">${ids.length ? plural(ids.length, 'vela', 'velas') : 'Nenhuma vela com esse nome ou aroma. Tente outra palavra.'}</p>${grade(ids)}`;
+}
+T.velas = () => `<section class="miolo"><h1 tabindex="-1">Todas as velas</h1>
+  <label class="busca"><span>Buscar por nome ou aroma</span><input id="busca" type="search" autocomplete="off" value="${esc(busca)}"></label><div id="resultado">${resultado()}</div></section>`;
 
 T.vela = (id) => {
-  const p = vela(id), c = colecao(p.colecao);
-  return `<article class="miolo detalhe" data-colecao="${p.colecao}">
-    <div class="foto"><img src="img/${p.id}.jpg" width="720" height="900" alt="${esc(p.alt)}"></div>
-    <div><a class="da-colecao" href="#${c.id}">Coleção ${c.nome}</a><h1 tabindex="-1">${esc(p.nome)}</h1>
-      ${p.notas ? `<p class="notas">${esc(p.notas)}</p>` : ''}${p.frase ? `<p class="frase">${esc(p.frase)}</p>` : ''}
-      <p class="preco">${R(p.preco)}</p><p class="estado">${disponibilidade(id, qtdDetalhe)}</p>
-      <div class="acoes">${seletor(id, qtdDetalhe, p.nome)}<button class="botao" data-levar="${id}" data-q="${qtdDetalhe}">Levar</button></div>
-      <dl class="ficha"><dt>Peso líquido</dt><dd>100 g</dd><dt>Cera</dt><dd>Blend de cera de coco 100% vegetal</dd><dt>Aroma</dt><dd>Essência premium</dd><dt>Ao usar</dt><dd>Não deixe a vela acesa sem alguém por perto. Mantenha longe de crianças, animais e tecidos.</dd></dl>
+  const i = item(id), c = colecao(i.colecao), un = contarVelas([{ id, q: qtdDetalhe }]);
+  const itens = [{ id, q: qtdDetalhe }], falta = comFalta(itens)[0].falta, f = fretes(itens);
+  return `<article class="miolo detalhe" data-colecao="${i.colecao || 'kits'}">${foto(i, true)}
+    <div>${c ? `<a class="da-colecao" href="#${c.id}">Coleção ${c.nome}</a>` : '<a class="da-colecao" href="#kits">Kits</a>'}<h1 tabindex="-1">${esc(i.nome)}</h1>
+      ${i.notas ? `<p class="notas">${esc(i.notas)}</p>` : ''}${i.frase || i.texto ? `<p class="frase">${esc(i.frase || i.texto)}</p>` : ''}
+      ${precoHTML(id, true)}
+      <div class="acoes">${seletor(id, qtdDetalhe, i.nome)}<button class="botao" data-comprar="${id}" data-q="${qtdDetalhe}">Comprar</button></div>
+      <div class="frete"><p><b>${disponibilidade(falta, un)}</b></p><label for="c-cep">Ver o prazo e o frete para o seu CEP</label><input id="c-cep" name="cep" inputmode="numeric" maxlength="9" autocomplete="postal-code" placeholder="CEP" value="${esc(S.cliente.cep)}">${listaFretes(f)}</div>
+      <dl class="ficha">${i.ehKit ? `<dt>No kit</dt><dd>${Object.entries(i.velas).map(([v, q]) => `<a href="#vela-${v}">${q > 1 ? q + ' ' : ''}${esc(vela(v).nome)}</a>`).join('<br>')}</dd>` : ''}<dt>Peso líquido</dt><dd>${i.ehKit ? '100 g cada vela' : '100 g'}</dd><dt>Cera</dt><dd>Blend de cera de coco 100% vegetal</dd><dt>Aroma</dt><dd>Essência premium</dd><dt>Ao usar</dt><dd>Não deixe a vela acesa sem alguém por perto. Mantenha longe de crianças, animais e tecidos.</dd></dl>
     </div></article>`;
 };
+T.kit = (id) => T.vela(id);
+const listaFretes = (fs) => (fs.length ? `<dl class="contas">${fs.map((f) => `<dt>${f.nome}<br><span class="mudo pequeno">${chegada(f)}</span></dt><dd>${R(f.preco)}</dd>`).join('')}</dl><p class="mudo pequeno">Frete e prazo dos Correios simulados.</p>` : '');
 
 T.sacola = () => {
-  const itens = itensSacola();
+  const itens = comFalta(itensSacola());
   if (!itens.length) return `<section class="miolo estreito"><h1 tabindex="-1">Sua sacola</h1><p class="fala" style="margin-top:18px">Nada aqui ainda. Sem pressa.</p><div class="acoes"><a class="botao" href="#velas">Ver as velas</a></div></section>`;
+  const f = fretes(itens), temFalta = itens.some((i) => i.falta) && itens.some((i) => !i.falta);
   return `<section class="miolo estreito"><h1 tabindex="-1">Sua sacola</h1>
-    <ul class="linhas">${itens.map(({ id, q }) => { const p = vela(id); return `<li><img src="img/${id}.jpg" alt="" width="92" height="115">
-      <div><h2>${esc(p.nome)}</h2><p class="estado">${disponibilidade(id, q)}</p><div class="controle">${seletor(id, q, p.nome)}<button class="texto" data-tirar="${id}" aria-label="Tirar ${esc(p.nome)}">Tirar</button></div></div>
-      <p class="valor">${R(q * p.preco)}</p></li>`; }).join('')}</ul>
+    <ul class="linhas">${itens.map(({ id, q, falta }) => { const i = item(id), pr = preco(id); return `<li><img src="${esc(mini(id))}" alt="" width="92" height="115">
+      <div><h2><a href="#${i.link}">${esc(i.nome)}</a></h2>${i.ehKit ? `<p class="estado">${esc(composicao(i))}</p>` : ''}<p class="estado">${disponibilidade(falta, contarVelas([{ id, q }]))}</p><div class="controle">${seletor(id, q, i.nome)}<button class="texto" data-tirar="${id}" aria-label="Tirar ${esc(i.nome)}">Tirar</button></div></div>
+      <p class="valor">${pr.valor < pr.cheio ? `<s>${R(q * pr.cheio)}</s><br>` : ''}${R(q * pr.valor)}</p></li>`; }).join('')}</ul>
     <div style="margin-top:22px">${contas(itens)}</div>
-    <div class="frete"><label for="c-cep">Calcular o frete dos Correios</label><input id="c-cep" name="cep" inputmode="numeric" maxlength="9" autocomplete="postal-code" placeholder="CEP" value="${esc(S.cliente.cep)}">
-      ${fretes().length ? `<dl class="contas">${fretes().map((f) => `<dt>${f.nome}<br><span class="mudo pequeno">${chegada(f)}</span></dt><dd>${R(f.preco)}</dd>`).join('')}</dl><p class="mudo pequeno">Valores simulados.</p>` : ''}</div>
+    ${temFalta ? '<p class="nota">O pedido segue completo, quando a última vela por encomenda ficar pronta. Para receber antes as de pronta entrega, faça um pedido separado.</p>' : ''}
+    <div class="frete"><label for="c-cep">Calcular o frete dos Correios</label><input id="c-cep" name="cep" inputmode="numeric" maxlength="9" autocomplete="postal-code" placeholder="CEP" value="${esc(S.cliente.cep)}">${listaFretes(f)}</div>
     <div class="acoes"><a class="botao" href="#finalizar">Fechar pedido</a><a href="#velas">Continuar escolhendo</a></div></section>`;
 };
 
@@ -130,24 +238,20 @@ const desenharCampos = (lista) => `<div class="campos">${lista.map(([n, rotulo, 
 const escolha = (grupo, valor, titulo, detalhe, lado, marcado) => `<label class="escolha"><input type="radio" name="${grupo}" value="${valor}"${marcado ? ' checked' : ''}><span>${titulo}<small>${detalhe}</small></span><span>${lado}</span></label>`;
 
 T.finalizar = () => {
-  const itens = itensSacola(); if (!itens.length) return T.sacola();
-  const opcoes = fretes(), e = opcoes.find((x) => x.id === S.entrega) || opcoes[0];
-  const temEncomenda = itens.some((i) => encomendar(i.id, i.q));
+  const itens = comFalta(itensSacola()); if (!itens.length) return T.sacola();
+  const opcoes = fretes(itens), e = opcoes.find((x) => x.id === S.entrega) || opcoes[0], temFalta = itens.some((i) => i.falta);
   return `<form class="miolo fechar" id="f-pedido" novalidate><div>
       <h1 tabindex="-1">Fechar pedido</h1>
       <p class="nota">Isto é um teste. Use dados inventados. <button type="button" class="texto" data-exemplo>Preencher com um exemplo</button></p>
       <fieldset><legend>Seus dados</legend>${desenharCampos(CAMPOS)}</fieldset>
       <fieldset><legend>Endereço</legend>${desenharCampos(ENDERECO)}</fieldset>
-      <fieldset><legend>Entrega pelos Correios</legend>${opcoes.length ? opcoes.map((x) => escolha('entrega', x.id, x.nome, chegada(x), R(x.preco), x.id === e.id)).join('') + '<p class="mudo pequeno" style="margin-top:10px">Frete simulado, só para testar.</p>' : '<p class="mudo">Digite o CEP acima para ver o frete.</p>'}
-        ${temEncomenda ? `<p class="nota">Há vela por encomenda na sacola. O pedido segue completo, depois da produção de até ${prazo} dias úteis.</p>` : ''}</fieldset>
+      <fieldset><legend>Entrega pelos Correios</legend>${opcoes.length ? opcoes.map((x) => escolha('entrega', x.id, x.nome, chegada(x), R(x.preco), x.id === e.id)).join('') + `<p class="nota">O prazo soma ${passoAPasso(temFalta, e.dias)}. A data é uma estimativa para pagamento hoje.</p><p class="mudo pequeno" style="margin-top:10px">Frete simulado, só para testar.</p>` : '<p class="mudo">Digite o CEP acima para ver o frete e o prazo.</p>'}</fieldset>
       <fieldset><legend>Pagamento</legend>${escolha('pagamento', 'Pix', 'Pix', 'Código gerado na próxima tela', '', S.pagamento === 'Pix')}${escolha('pagamento', 'Cartão de crédito', 'Cartão de crédito', 'Os dados do cartão são digitados só no Mercado Pago', '', S.pagamento !== 'Pix')}</fieldset>
     </div>
-    <aside><h2>Resumo</h2><ul>${itens.map((i) => `<li><span>${i.q} × ${esc(vela(i.id).nome)}</span><span>${R(i.q * vela(i.id).preco)}</span></li>`).join('')}</ul>
-      ${contas(itens, e)}<button class="botao" style="width:100%;margin-top:24px">Ir para o pagamento</button>
+    <aside><h2>Resumo</h2><ul>${itens.map((i) => `<li><span>${i.q} × ${esc(item(i.id).nome)}</span><span>${R(i.q * preco(i.id).valor)}</span></li>`).join('')}</ul>
+      ${contas(itens, e)}${e ? `<p class="pequeno" style="margin-top:14px">${chegada(e)}</p>` : ''}<button class="botao" style="width:100%;margin-top:22px">Ir para o pagamento</button>
       <p class="pequeno mudo" style="margin-top:14px">Você pode desistir em até 7 dias depois de receber. <a href="#politicas">Entrega e trocas</a></p></aside></form>`;
 };
-
-const acharPedido = (n) => S.pedidos.find((p) => p.numero === Number(n));
 T.pagar = (n) => {
   const p = acharPedido(n); if (!p) return naoAchei();
   if (p.situacao !== 'aguardando') return T.pedido(n);
@@ -163,33 +267,14 @@ T.pedido = (n) => {
   const titulo = p.situacao === 'cancelado' ? 'Pedido cancelado' : p.situacao === 'aguardando' ? 'Falta o pagamento' : 'Pedido confirmado';
   return `<section class="miolo fechar"><div><h1 tabindex="-1">${titulo}</h1>
       <p class="fala" style="margin-top:14px">Pedido ${p.numero}, de ${dataBR(p.data)}</p>
-      ${p.situacao === 'cancelado' ? '<p style="margin-top:18px">O valor é devolvido pelo mesmo meio de pagamento.</p>' : `<ol class="passos">${c.map((s, i) => `<li class="${i <= aqui && p.situacao !== 'aguardando' ? 'feito' : ''}"${i === aqui ? ' aria-current="step"' : ''}>${s === 'aguardando' ? (aqui > 0 ? 'Pagamento aprovado' : NOMES[s]) : NOMES[s]}</li>`).join('')}</ol>`}
+      ${p.situacao === 'cancelado' ? '<p style="margin-top:18px">O valor é devolvido pelo mesmo meio de pagamento.</p>' : `${p.previsao && p.situacao !== 'aguardando' ? `<p class="nota"><b>Previsão de entrega: até ${dataBR(p.previsao)}.</b><br>O prazo soma ${esc(p.passos)}.</p>` : ''}<ol class="passos">${c.map((s, i) => `<li class="${i <= aqui && p.situacao !== 'aguardando' ? 'feito' : ''}"${i === aqui ? ' aria-current="step"' : ''}>${s === 'aguardando' ? (aqui > 0 ? 'Pagamento aprovado' : NOMES[s]) : NOMES[s]}</li>`).join('')}</ol>`}
       <div class="acoes">${p.situacao === 'aguardando' ? `<a class="botao" href="#pagar-${n}">Ir para o pagamento</a>` : '<a class="botao" href="#bastidores">Ver o que mudou na gestão</a>'}<a href="#velas">Voltar às velas</a></div></div>
-    <aside><h2>Seu pedido</h2><ul>${p.itens.map((i) => `<li><span>${i.q} × ${esc(vela(i.id)?.nome)}</span><span>${R(i.q * i.preco)}</span></li>`).join('')}</ul>${contas(p.itens, p.entrega)}
-      <p class="pequeno" style="margin-top:18px">${esc(p.cliente.nome)}<br>${`${esc(p.cliente.rua)}${p.cliente.complemento ? ', ' + esc(p.cliente.complemento) : ''}<br>${esc(p.cliente.cidade)}, ${esc(p.cliente.uf)}, ${esc(p.cliente.cep)}`}</p></aside></section>`;
+    <aside><h2>Seu pedido</h2><ul>${p.itens.map((i) => `<li><span>${i.q} × ${esc(nomeItem(i))}</span><span>${R(i.q * i.preco)}</span></li>`).join('')}</ul>${contas(p.itens, p.entrega)}
+      <p class="pequeno" style="margin-top:18px">${esc(p.cliente.nome)}<br>${esc(p.cliente.rua)}${p.cliente.complemento ? ', ' + esc(p.cliente.complemento) : ''}<br>${esc(p.cliente.cidade)}, ${esc(p.cliente.uf)}, ${esc(p.cliente.cep)}</p></aside></section>`;
 };
-
-T.bastidores = () => {
-  const vendas = S.pedidos.flatMap((p) => (p.vendas || []).map((v) => ({ ...v, p })));
-  const pagos = S.pedidos.filter((p) => p.vendas?.length);
-  const bruto = vendas.reduce((s, v) => s + v.q * v.preco, 0), taxas = vendas.reduce((s, v) => s + v.taxa, 0), fretes = pagos.reduce((s, p) => s + p.entrega.preco, 0);
-  const botaoProximo = { separacao: 'Produção terminada', despachado: 'Marcar como postado', entregue: 'Marcar como entregue' };
-  return `<div class="bastidores"><section class="miolo"><h1 tabindex="-1">Bastidores</h1>
-    <p style="max-width:64ch;margin-top:14px">Na loja real, só quem administra vê esta parte. Ela mostra o que cada pedido pago faria no sistema de gestão. O estoque inicial, os fretes, o prazo de encomenda e a taxa de ${REGRAS.taxaExemplo * 100}% são exemplos.</p>
-    <dl class="numeros"><div><dt>Pedidos pagos</dt><dd>${pagos.length}</dd></div><div><dt>Velas vendidas</dt><dd>${contar(vendas)}</dd></div><div><dt>Taxas (exemplo)</dt><dd>${R(taxas)}</dd></div><div><dt>Recebido pelas velas</dt><dd>${R(bruto - taxas)}</dd></div></dl>
-    <section class="bloco"><h2>Pedidos</h2>${S.pedidos.length ? S.pedidos.slice().reverse().map((p) => `<article class="pedido-adm"><div><h3>Pedido ${p.numero}: ${NOMES[p.situacao].toLowerCase()}</h3><p>${esc(p.cliente.nome)}, ${p.itens.map((i) => `${i.q} ${esc(vela(i.id)?.nome)}${i.encomenda ? ` (${i.encomenda} por encomenda)` : ''}`).join(', ')}</p><p class="mudo">${esc(p.entrega.nome)}, ${p.pagamento}</p></div><p>${R(p.total)}</p>
-      <div class="acoes">${proxima(p) && p.situacao !== 'aguardando' && p.situacao !== 'cancelado' ? `<button class="botao" data-avancar="${p.numero}">${botaoProximo[proxima(p)]}</button>` : ''}<a href="#pedido-${p.numero}">Ver como cliente</a>${p.situacao === 'cancelado' ? '' : `<button class="texto" data-cancelar="${p.numero}">${p.vendas?.length ? 'Cancelar e devolver o valor' : 'Cancelar'}</button>`}</div></article>`).join('')
-      : '<p>Nenhum pedido ainda. Faça uma compra de teste e volte aqui.</p><div class="acoes"><a class="botao" href="#velas">Fazer uma compra de teste</a></div>'}</section>
-    ${vendas.length ? `<section class="bloco"><h2>O que entra em Vendas</h2><p>Uma linha por vela, com o canal Loja. O custo e o lucro o sistema de gestão já calcula sozinho.${fretes ? ` O frete cobrado (${R(fretes)}) fica separado, porque é repassado aos Correios.` : ''}</p>
-      <div class="rolar"><table class="stack"><thead><tr><th>Data</th><th>Produto</th><th class="d">Qtd.</th><th class="d">Preço</th><th class="d">Taxa</th><th class="d">Recebido</th><th>Pagamento</th></tr></thead><tbody>${vendas.map((v) => `<tr><td data-l="Data">${dataBR(v.data)}</td><td data-l="Produto">${esc(vela(v.produto)?.nome)}</td><td data-l="Qtd." class="d">${v.q}</td><td data-l="Preço" class="d">${R(v.preco)}</td><td data-l="Taxa" class="d">${R(v.taxa)}</td><td data-l="Recebido" class="d">${R(v.q * v.preco - v.taxa)}</td><td data-l="Pagamento">${v.p.pagamento}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
-    <section class="bloco"><h2>Estoque</h2><p>Vela sem estoque continua à venda por encomenda. O número negativo é o que falta produzir.</p>
-      <div class="rolar"><table><thead><tr><th>Vela</th><th class="d">Antes</th><th class="d">Agora</th></tr></thead><tbody>${PRODUTOS.map((p) => { const n = S.estoque[p.id]; return `<tr><td>${esc(p.nome)}</td><td class="d">${p.estoque}</td><td class="d">${n < 0 ? `<span class="falta">${n} (produzir ${-n})</span>` : n}</td></tr>`; }).join('')}</tbody></table></div></section>
-    <div class="acoes"><button class="botao vazado" data-zerar>${zerando ? 'Apagar os pedidos de teste mesmo' : 'Recomeçar a simulação'}</button></div></section></div>`;
-};
-
 T.politicas = () => `<section class="miolo estreito lei"><h1 tabindex="-1">Entrega e trocas</h1>
   <p class="nota">Texto de partida, para você revisar antes de a loja abrir.</p>
-  <h2>Entrega</h2><p>Velas à pronta entrega são postadas depois da confirmação do pagamento, no prazo que você definir aqui. Velas por encomenda são feitas em até ${prazo} dias úteis e então seguem para o endereço.</p><p>A entrega é feita pelos Correios. O frete aparece na sacola, com o CEP, antes de qualquer pagamento. O código de rastreio é enviado quando o pedido é postado.</p>
+  <h2>Prazo de entrega</h2><p>O prazo começa na confirmação do pagamento. Velas à pronta entrega são postadas em até ${uteis(S.envio.postagem)}. Velas por encomenda são feitas em até ${uteis(S.envio.confeccao)} e postadas em até ${uteis(S.envio.postagem)} depois de prontas. A esse tempo se soma o prazo dos Correios.</p><p>O frete e a data prevista aparecem na sacola, com o CEP, antes de qualquer pagamento. O código de rastreio é enviado quando o pedido é postado.</p><p>Quando o pedido junta velas prontas e por encomenda, ele segue completo, de uma vez.</p>
   <h2>Desistência</h2><p>Você pode desistir da compra em até 7 dias depois de receber, sem precisar explicar. Escreva pelo Instagram ou pelo e-mail com o número do pedido. O valor é devolvido, incluindo o frete.</p>
   <h2>Vela com defeito ou quebrada no transporte</h2><p>Mande uma foto e o número do pedido. A Affage combina a troca ou a devolução do valor.</p>
   <h2>Seus dados</h2><p>Nome, contato e endereço servem para entregar o pedido e falar sobre ele. Os dados do cartão são digitados no Mercado Pago e não passam pela Affage.</p></section>`;
@@ -199,35 +284,49 @@ const naoAchei = () => '<section class="miolo estreito"><h1 tabindex="-1">Esta p
 function rota() {
   const h = location.hash.slice(1);
   if (!h || h === 'inicio') return ['inicio'];
-  if (h === 'velas' || colecao(h)) return ['inicio', null, h];
-  const m = h.match(/^(vela|pagar|pedido)-(.+)$/);
+  if (colecao(h)) return ['colecao', h];
+  if (kit(h)) return ['kit', h];
+  const m = h.match(/^(vela|pagar|pedido|bastidores)-(.+)$/);
   if (m && (m[1] !== 'vela' || vela(m[2]))) return [m[1], m[2]];
-  return ['sacola', 'finalizar', 'bastidores', 'politicas'].includes(h) ? [h] : ['nada'];
+  return ['velas', 'kits', 'sacola', 'finalizar', 'bastidores', 'politicas'].includes(h) ? [h] : ['nada'];
 }
 function desenhar() {
-  const [tela, arg] = rota();
+  const [tela, arg] = rota(), velho = $('.banners')?.scrollLeft || 0;
   $('#conteudo').innerHTML = (T[tela] || naoAchei)(arg);
+  const trilho = $('.banners'); if (trilho) { trilho.scrollLeft = velho; trilho.addEventListener('scroll', posicao, { passive: true }); posicao(); }
   const n = contar(itensSacola());
-  $('#conta').textContent = n; $('.ver-sacola').setAttribute('aria-label', `Sacola, ${plural(n, 'vela', 'velas')}`);
+  $('#conta').textContent = n; $('.ver-sacola').setAttribute('aria-label', `Sacola, ${plural(n, 'item', 'itens')}`);
+  $('#tira').textContent = S.hoje ? `Protótipo: vendo a loja em ${dataBR(S.hoje)}.` : 'Protótipo: nenhum pagamento é real.';
+  const aqui = tela === 'vela' ? vela(arg).colecao : tela === 'kit' ? 'kits' : location.hash.slice(1);
+  document.querySelectorAll('.topo nav a').forEach((a) => (a.hash === '#' + aqui ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+}
+function posicao() {
+  const t = $('.banners'), p = $('#posicao'); if (!t || !p) return;
+  p.textContent = `${Math.round(t.scrollLeft / t.clientWidth) + 1} de ${t.children.length}`;
 }
 // Redesenha sem perder o foco do botão ou campo em uso
 function redesenhar() {
   const a = document.activeElement; let sel = '';
   if (a?.id) sel = '#' + CSS.escape(a.id);
-  else if (a?.name) sel = `[name="${a.name}"][value="${a.value}"]`;
-  else { const d = [...(a?.attributes || [])].find((x) => /^data-(mais|menos|avancar|zerar|exemplo|levar)$/.test(x.name)); if (d) sel = `[${d.name}="${d.value}"]`; }
+  else if (a?.name && a.type === 'radio') sel = `[name="${a.name}"][value="${a.value}"]`;
+  else { const d = [...(a?.attributes || [])].find((x) => /^data-(?!q$)/.test(x.name)); if (d) sel = `[${d.name}="${CSS.escape(d.value)}"]`; }
   desenhar(); if (!sel) return;
   const alvo = $(sel, $('#conteudo')); alvo?.focus({ preventScroll: true });
   if (alvo?.name === 'cep') alvo.setSelectionRange(alvo.value.length, alvo.value.length);
 }
+const aoNavegar = [];
 function navegar() {
   $('#aviso').classList.remove('on');
-  qtdDetalhe = 1; erros = {}; zerando = false; desenhar();
-  const ancora = rota()[2];
-  if (ancora) document.getElementById(ancora)?.scrollIntoView();
-  else { scrollTo({ top: 0, behavior: 'instant' }); $('h1', $('#conteudo'))?.focus({ preventScroll: true }); }
+  qtdDetalhe = 1; erros = {}; aoNavegar.forEach((f) => f()); desenhar();
+  scrollTo({ top: 0, behavior: 'instant' }); $('h1', $('#conteudo'))?.focus({ preventScroll: true });
+  $('.topo nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
 }
 const ir = (h) => { if (location.hash === '#' + h) navegar(); else location.hash = h; };
+let relogioAviso;
+function avisar(msg, link = '') {
+  const a = $('#aviso'); a.innerHTML = esc(msg) + link; a.classList.add('on');
+  clearTimeout(relogioAviso); relogioAviso = setTimeout(() => a.classList.remove('on'), 4000);
+}
 
 /* ---------- Ações ---------- */
 document.addEventListener('click', (ev) => {
@@ -235,27 +334,27 @@ document.addEventListener('click', (ev) => {
   const link = ev.target.closest('a[href^="#"]');
   if (link && link.getAttribute('href') === location.hash) { ev.preventDefault(); navegar(); return; }
   const b = ev.target.closest('button'); if (!b) return;
-  const d = b.dataset, naVela = rota()[0] === 'vela';
-  if (d.levar) { const q = Number(d.q) || 1; S.sacola[d.levar] = (S.sacola[d.levar] || 0) + q; avisar(`${vela(d.levar).nome} na sacola.`, ' <a href="#sacola">Ver sacola</a>'); }
-  else if (d.mais) { if (naVela) qtdDetalhe++; else S.sacola[d.mais]++; }
-  else if (d.menos) { if (naVela) qtdDetalhe = Math.max(1, qtdDetalhe - 1); else if (--S.sacola[d.menos] < 1) delete S.sacola[d.menos]; }
+  const d = b.dataset, detalhe = ['vela', 'kit'].includes(rota()[0]);
+  if (d.comprar) { S.sacola[d.comprar] = (S.sacola[d.comprar] || 0) + (Number(d.q) || 1); avisar(`${item(d.comprar).nome} na sacola.`, ' <a href="#sacola">Ver sacola</a>'); }
+  else if (d.mais) { if (detalhe) qtdDetalhe = Math.min(20, qtdDetalhe + 1); else S.sacola[d.mais]++; }
+  else if (d.menos) { if (detalhe) qtdDetalhe = Math.max(1, qtdDetalhe - 1); else if (--S.sacola[d.menos] < 1) delete S.sacola[d.menos]; }
   else if (d.tirar) delete S.sacola[d.tirar];
+  else if (d.seta) { const t = $('.banners'); t.scrollTo({ left: (Math.round(t.scrollLeft / t.clientWidth) + Number(d.seta) + t.children.length) % t.children.length * t.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth' }); return; }
   else if ('exemplo' in d) { S.cliente = { nome: 'Cliente de Teste', email: 'cliente@exemplo.com', contato: '@cliente.teste', cep: '01000-000', rua: 'Rua de Exemplo, 100', complemento: '', cidade: 'São Paulo', uf: 'SP' }; erros = {}; }
   else if (d.aprovar) { const p = acharPedido(d.aprovar); aprovar(p); guardar(); ir('pedido-' + p.numero); return; }
   else if (d.recusar) acharPedido(d.recusar).recusado = true;
-  else if (d.avancar) { const p = acharPedido(d.avancar); p.situacao = proxima(p); avisar(`Pedido ${p.numero}: ${NOMES[p.situacao].toLowerCase()}.`); }
-  else if (d.cancelar) { const p = acharPedido(d.cancelar); cancelar(p); avisar(`Pedido ${p.numero} cancelado. O estoque voltou.`); }
-  else if ('zerar' in d) { if (zerando) { S = novo(); zerando = false; avisar('Simulação recomeçada.'); } else zerando = true; }
   else return;
   guardar(); redesenhar();
 });
 document.addEventListener('input', (ev) => {
-  const el = ev.target; if (!el.closest('#f-pedido, .frete') || el.type === 'radio') return;
+  const el = ev.target;
+  if (el.id === 'busca') { busca = el.value; $('#resultado').innerHTML = resultado(); return; }
+  if (!el.closest('#f-pedido, .frete') || el.type === 'radio') return;
   if (el.name === 'cep') { const n = el.value.replace(/\D/g, '').slice(0, 8); el.value = n.length > 5 ? n.slice(0, 5) + '-' + n.slice(5) : n; }
   if (el.name === 'uf') el.value = el.value.toUpperCase();
-  const tinha = fretes().length;
+  const cheio = (c) => String(c || '').replace(/\D/g, '').length === 8, tinha = cheio(S.cliente.cep);
   S.cliente[el.name] = el.value; guardar();
-  if (el.name === 'cep' && fretes().length !== tinha) { delete erros.cep; redesenhar(); }
+  if (el.name === 'cep' && (cheio(el.value) || tinha)) { delete erros.cep; redesenhar(); }
 });
 document.addEventListener('change', (ev) => {
   const el = ev.target; if (el.type !== 'radio' || !el.closest('#f-pedido')) return;
@@ -267,20 +366,26 @@ document.addEventListener('submit', (ev) => {
   if (!v('nome')) erros.nome = 'Escreva o nome de quem recebe.';
   if (!/^\S+@\S+\.\S+$/.test(v('email'))) erros.email = 'Confira o e-mail. Ele precisa de @ e domínio.';
   if (!v('contato')) erros.contato = 'Deixe um contato para falar da entrega.';
-    if (v('cep').replace(/\D/g, '').length !== 8) erros.cep = 'O CEP tem 8 números.';
+  if (v('cep').replace(/\D/g, '').length !== 8) erros.cep = 'O CEP tem 8 números.';
   if (!v('rua')) erros.rua = 'Escreva a rua e o número.';
   if (!v('cidade')) erros.cidade = 'Escreva a cidade.';
   if (!/^[A-Z]{2}$/.test(v('uf'))) erros.uf = 'Use a sigla, como SP.';
   const primeiro = Object.keys(erros)[0];
   if (primeiro) { desenhar(); $('#c-' + primeiro).focus(); return; }
-  const itens = itensSacola().map((i) => ({ ...i, preco: vela(i.id).preco, encomenda: encomendar(i.id, i.q) }));
+  // O pedido guarda preço, composição do kit e pacote do momento: mudar depois não o altera
+  const itens = comFalta(itensSacola()).map(({ id, q, falta }) => { const i = item(id); return { id, q, nome: i.nome, ehKit: !!i.ehKit, preco: preco(id).valor, velas: i.velas, cheios: Object.fromEntries(Object.keys(i.velas).map((x) => [x, vela(x).preco])), encomenda: falta }; });
   const entrega = fretes().find((x) => x.id === S.entrega) || fretes()[0];
   // Voltou do pagamento e refez o pedido: o que ficou em aberto sai de cena
   S.pedidos = S.pedidos.filter((p) => p.situacao !== 'aguardando');
   const numero = Math.max(1000, ...S.pedidos.map((p) => p.numero)) + 1;
-  S.pedidos.push({ numero, data: new Date().toISOString(), itens, entrega: { ...entrega }, total: somar(itens) + entrega.preco, pagamento: S.pagamento, cliente: { ...c }, situacao: 'aguardando', vendas: [] });
+  S.pedidos.push({ numero, data: agora().toISOString(), itens, entrega, pacote: pacote(itensSacola()), total: somar(itens) + entrega.preco, pagamento: S.pagamento, cliente: { ...c }, situacao: 'aguardando', vendas: [] });
   guardar(); ir('pagar-' + numero);
 });
 addEventListener('hashchange', navegar);
-navegar();
-}
+// Promoção ou banner que começa ou termina com a página aberta entra sozinho
+const retrato = () => JSON.stringify([S.promocoes.map(situacao), S.banners.map(situacao)]);
+let ultimo = retrato();
+setInterval(() => { const r = retrato(); if (r !== ultimo) { ultimo = r; if (rota()[0] !== 'bastidores') redesenhar(); } }, 20000);
+
+return { get S() { return S; }, recomecar() { S = novo(); guardar(); }, T, $, esc, R, local, dataBR, plural, uteis, vela, colecao, kit, item, preco, situacao, agora, contar, NOMES, caminho, acharPedido, nomeItem, fonte, foto, composicao, guardar, desenhar, redesenhar, navegar, aoNavegar, avisar, aplicar, PRODUTOS, COLECOES };
+})();

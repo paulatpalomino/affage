@@ -6,8 +6,9 @@
 --  perder dados. Só acrescenta: não apaga nem altera o que já existe.
 --
 --  Regras de segurança:
---   1. Quem visita a loja (papel "anon") só consegue chamar loja_vitrine().
---      Não lê tabela nenhuma: nem custo, nem receita, nem pedido.
+--   1. Quem visita a loja (papel "anon") só consegue chamar loja_vitrine(),
+--      loja_vitrine_kits() e loja_banners_no_ar(). Não lê tabela nenhuma: nem custo, nem receita, nem pedido,
+--      nem promoção que ainda não começou.
 --   2. Criar pedido e confirmar pagamento só pelo servidor (service_role).
 --      O preço vem do banco, nunca do navegador.
 --   3. Pedidos e dados de clientes: só membros da gestão, pela mesma RLS.
@@ -18,8 +19,64 @@ begin;
 create table if not exists public.loja_produtos (
   slug        text primary key check (slug ~ '^[a-z0-9-]+$'),   -- igual ao id em produtos.js
   produto_id  bigint not null unique references public.produtos(id) on delete restrict,
+  colecao     text not null,
+  destaque    int,                       -- ordem na página inicial; vazio = fora dos destaques
   publicado   boolean not null default false
 );
+
+-- Kits: um conjunto de velas, com desconto opcional. Sem estoque próprio.
+create table if not exists public.loja_kits (
+  slug       text primary key check (slug ~ '^kit-[a-z0-9-]+$'),
+  nome       text not null, texto text, foto text,
+  tipo       text not null default 'pct' check (tipo in ('pct','reais')),
+  valor      numeric(12,2) not null default 0 check (valor >= 0),
+  publicado  boolean not null default false,
+  check (tipo <> 'pct' or valor <= 90)
+);
+create table if not exists public.loja_kit_itens (
+  kit         text not null references public.loja_kits(slug) on delete cascade,
+  vela        text not null references public.loja_produtos(slug) on delete restrict,
+  quantidade  int not null check (quantidade between 1 and 12),
+  primary key (kit, vela)
+);
+
+-- Promoções com início e fim. Exatamente um alvo: tudo, uma coleção, uma vela ou um kit.
+create table if not exists public.loja_promocoes (
+  id       bigint generated always as identity primary key,
+  nome     text not null,
+  todas    boolean not null default false,
+  colecao  text,
+  vela     text references public.loja_produtos(slug) on delete cascade,
+  kit      text references public.loja_kits(slug) on delete cascade,
+  tipo     text not null check (tipo in ('pct','preco')),
+  valor    numeric(12,2) not null check (valor > 0),
+  inicio   timestamptz not null,
+  fim      timestamptz not null,
+  ativo    boolean not null default true,
+  check (fim > inicio), check (tipo <> 'pct' or valor <= 90),
+  check (todas::int + num_nonnulls(colecao, vela, kit) = 1)
+);
+
+create table if not exists public.loja_banners (
+  id      bigint generated always as identity primary key,
+  ordem   int not null default 0,
+  titulo  text not null, texto text, botao text,
+  destino text not null check (destino ~ '^[a-z0-9-]+$'),   -- só páginas da própria loja
+  foto    text not null, cor text not null default 'cafe',
+  inicio  timestamptz, fim timestamptz,
+  ativo   boolean not null default true,
+  check (fim is null or inicio is null or fim > inicio)
+);
+
+-- Prazos e envio (uma linha só). Embalagem de envio ainda é suposição.
+create table if not exists public.loja_envio (
+  id          int primary key default 1 check (id = 1),
+  confeccao   int not null default 10 check (confeccao >= 0),   -- dias úteis
+  postagem    int not null default 2 check (postagem >= 0),     -- dias úteis
+  peso_vela   int not null default 230 check (peso_vela > 0),   -- g, com pote e caixa
+  caixas      jsonb not null default '[{"velas":2,"peso":120,"c":20,"l":13,"a":11},{"velas":4,"peso":180,"c":20,"l":20,"a":11},{"velas":6,"peso":240,"c":28,"l":20,"a":11},{"velas":12,"peso":380,"c":28,"l":20,"a":18}]'
+);
+insert into public.loja_envio (id) values (1) on conflict (id) do nothing;
 
 create table if not exists public.pedidos (
   id             bigint generated always as identity primary key,
@@ -36,6 +93,9 @@ create table if not exists public.pedidos (
   uf             text not null check (uf ~ '^[A-Z]{2}$'),
   frete_servico  text not null,
   frete_valor    numeric(12,2) not null check (frete_valor >= 0),
+  prazo_confeccao int not null default 0,   -- dias úteis prometidos no dia da compra
+  prazo_postagem  int not null default 0,
+  prazo_correios  int not null check (prazo_correios between 0 and 90),
   total          numeric(12,2) not null default 0 check (total >= 0),
   forma          text,
   pagamento_id   text unique,          -- número do pagamento no Mercado Pago
@@ -44,14 +104,19 @@ create table if not exists public.pedidos (
   pago_em        timestamptz
 );
 
+-- Uma linha por vela. O kit é aberto em velas, e o desconto dele é repartido entre elas.
 create table if not exists public.pedido_itens (
+  id              bigint generated always as identity primary key,
   pedido_id       bigint not null references public.pedidos(id) on delete cascade,
   produto_id      bigint not null references public.produtos(id) on delete restrict,
-  quantidade      int not null check (quantidade between 1 and 20),
-  preco_unitario  numeric(12,2) not null check (preco_unitario > 0),
+  kit             text,                                  -- nome do kit, como estava na compra
+  quantidade      int not null check (quantidade between 1 and 240),
+  preco_unitario  numeric(12,2) not null check (preco_unitario > 0),   -- preço cheio
+  desconto        numeric(12,2) not null default 0 check (desconto >= 0),   -- R$ na linha
   encomenda       int not null default 0,
-  primary key (pedido_id, produto_id)
+  check (desconto < quantidade * preco_unitario)
 );
+create index if not exists pedido_itens_pedido on public.pedido_itens (pedido_id);
 
 -- Liga a venda ao pedido (vendas lançadas à mão ficam com o campo vazio)
 alter table public.vendas add column if not exists pedido_id bigint references public.pedidos(id) on delete restrict;
@@ -60,17 +125,25 @@ alter table public.vendas add column if not exists pedido_id bigint references p
 -- Permissões. O Supabase costuma liberar tabela e função nova para todos:
 -- por isso tudo é fechado primeiro e aberto um a um.
 -- ---------------------------------------------------------------------
-alter table public.loja_produtos enable row level security;
 alter table public.pedidos       enable row level security;
 alter table public.pedido_itens  enable row level security;
-revoke all on public.loja_produtos, public.pedidos, public.pedido_itens from public, anon, authenticated;
-grant select, insert, update, delete on public.loja_produtos to authenticated;
+revoke all on public.pedidos, public.pedido_itens from public, anon, authenticated;
 grant select on public.pedidos, public.pedido_itens to authenticated;
 grant update (rastreio) on public.pedidos to authenticated;   -- valores e situação só mudam pelas funções
+do $$
+declare t text;
+begin
+  -- o que a administração edita
+  foreach t in array array['loja_produtos','loja_kits','loja_kit_itens','loja_promocoes','loja_banners','loja_envio'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from public, anon, authenticated', t);
+    execute format('grant select, insert, update, delete on public.%I to authenticated', t);
+    execute format('drop policy if exists %1$s_membros on public.%1$s', t);
+    execute format('create policy %1$s_membros on public.%1$s for all to authenticated
+                    using (public.eh_membro()) with check (public.eh_membro())', t);
+  end loop;
+end $$;
 
-drop policy if exists loja_produtos_membros on public.loja_produtos;
-create policy loja_produtos_membros on public.loja_produtos for all to authenticated
-  using (public.eh_membro()) with check (public.eh_membro());
 drop policy if exists pedidos_ler on public.pedidos;
 create policy pedidos_ler on public.pedidos for select to authenticated using (public.eh_membro());
 drop policy if exists pedidos_rastreio on public.pedidos;
@@ -80,47 +153,112 @@ drop policy if exists pedido_itens_ler on public.pedido_itens;
 create policy pedido_itens_ler on public.pedido_itens for select to authenticated using (public.eh_membro());
 
 -- ---------------------------------------------------------------------
--- Vitrine: a única porta aberta ao público
+-- Preço. Promoções não se somam: vale o menor preço no ar, e a troca
+-- acontece sozinha na hora marcada, sem ninguém precisar rodar nada.
+-- Um kit nunca custa mais do que as velas dele compradas separadas.
 -- ---------------------------------------------------------------------
-create or replace function public.loja_vitrine()
-returns table (slug text, preco numeric, disponivel int)
-language sql stable security definer set search_path = '' as $$
-  -- "disponivel" para em 5, para não expor o estoque exato
-  select l.slug, p.preco_venda, least(5, greatest(0, floor(p.estoque)))::int
+create or replace function public.loja_aplicar(base numeric, tipo text, valor numeric) returns numeric
+language sql immutable set search_path = '' as $$
+  select greatest(1, round(case tipo when 'pct' then base * (1 - valor / 100) when 'reais' then base - valor else valor end, 2))
+$$;
+create or replace function public.loja_preco_vela(s text, quando timestamptz default now())
+returns table (cheio numeric, preco numeric, promo_ate timestamptz)
+language sql stable set search_path = '' as $$
+  select p.preco_venda, least(p.preco_venda, m.v), case when m.v < p.preco_venda then m.fim end
     from public.loja_produtos l join public.produtos p on p.id = l.produto_id
-   where l.publicado and p.ativo and p.preco_venda > 0
+    left join lateral (
+      select public.loja_aplicar(p.preco_venda, x.tipo, x.valor) v, x.fim from public.loja_promocoes x
+       where x.ativo and quando >= x.inicio and quando < x.fim and (x.todas or x.colecao = l.colecao or x.vela = l.slug)
+       order by 1, 2 desc limit 1) m on true
+   where l.slug = s and l.publicado and p.ativo and p.preco_venda > 0
+$$;
+create or replace function public.loja_preco_kit(s text, quando timestamptz default now())
+returns table (cheio numeric, preco numeric, promo_ate timestamptz)
+language sql stable set search_path = '' as $$
+  with soma as (
+    select k.tipo, k.valor, sum(i.quantidade * v.cheio) cheio, sum(i.quantidade * v.preco) separadas
+      from public.loja_kits k join public.loja_kit_itens i on i.kit = k.slug
+      left join lateral public.loja_preco_vela(i.vela, quando) v on true
+     where k.slug = s and k.publicado group by k.slug having count(*) = count(v.cheio)   -- vela fora de venda tira o kit do ar
+  ), base as (
+    select soma.cheio, least(separadas, case when valor > 0 then public.loja_aplicar(soma.cheio, tipo, valor) else soma.cheio end) b from soma
+  )
+  select base.cheio, least(b, m.v), case when m.v < b then m.fim end from base
+    left join lateral (
+      select public.loja_aplicar(b, x.tipo, x.valor) v, x.fim from public.loja_promocoes x
+       where x.ativo and quando >= x.inicio and quando < x.fim and x.kit = s order by 1, 2 desc limit 1) m on true
 $$;
 
 -- ---------------------------------------------------------------------
--- Criar pedido (só o servidor chama). itens: [{"slug":"acolher","q":2}]
+-- Vitrine: as únicas portas abertas ao público
 -- ---------------------------------------------------------------------
-create or replace function public.loja_criar_pedido(cliente jsonb, itens jsonb, servico text, frete numeric)
+create or replace function public.loja_vitrine()
+returns table (slug text, colecao text, destaque int, cheio numeric, preco numeric, promo_ate timestamptz, disponivel int)
+language sql stable security definer set search_path = '' as $$
+  -- "disponivel" para em 5, para não expor o estoque exato
+  select l.slug, l.colecao, l.destaque, v.cheio, v.preco, v.promo_ate, least(5, greatest(0, floor(p.estoque)))::int
+    from public.loja_produtos l join public.produtos p on p.id = l.produto_id, public.loja_preco_vela(l.slug) v
+$$;
+create or replace function public.loja_vitrine_kits()
+returns table (slug text, nome text, texto text, foto text, cheio numeric, preco numeric, promo_ate timestamptz, velas jsonb)
+language sql stable security definer set search_path = '' as $$
+  select k.slug, k.nome, k.texto, k.foto, v.cheio, v.preco, v.promo_ate,
+         (select jsonb_object_agg(i.vela, i.quantidade) from public.loja_kit_itens i where i.kit = k.slug)
+    from public.loja_kits k, public.loja_preco_kit(k.slug) v
+$$;
+create or replace function public.loja_banners_no_ar()
+returns table (titulo text, texto text, botao text, destino text, foto text, cor text)
+language sql stable security definer set search_path = '' as $$
+  select b.titulo, b.texto, b.botao, b.destino, b.foto, b.cor from public.loja_banners b
+   where b.ativo and (b.inicio is null or now() >= b.inicio) and (b.fim is null or now() < b.fim) order by b.ordem, b.id
+$$;
+
+-- ---------------------------------------------------------------------
+-- Criar pedido (só o servidor chama).
+-- itens: [{"slug":"acolher","q":2},{"slug":"kit-trio","q":1}]
+-- ---------------------------------------------------------------------
+create or replace function public.loja_criar_pedido(cliente jsonb, itens jsonb, servico text, frete numeric, dias_correios int)
 returns table (pedido_id bigint, codigo uuid, total numeric)
 language plpgsql security definer set search_path = '' as $$
-declare novo public.pedidos; pedidas int; achadas int;
+declare novo public.pedidos; it record; pr record; v record; resta numeric; d numeric; soma numeric := 0;
 begin
   if jsonb_typeof(itens) is distinct from 'array' or jsonb_array_length(itens) not between 1 and 30 then
     raise exception 'Sacola vazia ou grande demais';
   end if;
-  insert into public.pedidos (nome, email, contato, cep, rua, complemento, cidade, uf, frete_servico, frete_valor)
-  values (trim(cliente->>'nome'), trim(cliente->>'email'), trim(cliente->>'contato'),
+  insert into public.pedidos (nome, email, contato, cep, rua, complemento, cidade, uf, frete_servico, frete_valor, prazo_confeccao, prazo_postagem, prazo_correios)
+  select trim(cliente->>'nome'), trim(cliente->>'email'), trim(cliente->>'contato'),
           regexp_replace(cliente->>'cep', '\D', '', 'g'), trim(cliente->>'rua'), nullif(trim(cliente->>'complemento'), ''),
-          trim(cliente->>'cidade'), upper(trim(cliente->>'uf')), servico, round(frete, 2))
+          trim(cliente->>'cidade'), upper(trim(cliente->>'uf')), servico, round(frete, 2), e.confeccao, e.postagem, dias_correios
+    from public.loja_envio e where e.id = 1
   returning * into novo;
 
-  insert into public.pedido_itens (pedido_id, produto_id, quantidade, preco_unitario)
-  select novo.id, p.id, sum((i->>'q')::int), p.preco_venda
-    from jsonb_array_elements(itens) i
-    join public.loja_produtos l on l.slug = i->>'slug' and l.publicado
-    join public.produtos p on p.id = l.produto_id and p.ativo
-   group by p.id, p.preco_venda;
-  get diagnostics achadas = row_count;
-  select count(distinct i->>'slug') into pedidas from jsonb_array_elements(itens) i;
-  if achadas <> pedidas then raise exception 'Há vela fora de venda na sacola'; end if;
+  for it in select i->>'slug' as slug, sum((i->>'q')::int) as q, bool_or((i->>'q')::int < 1) as ruim from jsonb_array_elements(itens) i group by 1 order by 1
+  loop
+    if it.ruim or it.q > 20 then raise exception 'Quantidade inválida'; end if;
+    if it.slug like 'kit-%' then
+      select * into pr from public.loja_preco_kit(it.slug);
+    else
+      select * into pr from public.loja_preco_vela(it.slug);
+    end if;
+    if not found then raise exception 'Há produto fora de venda na sacola'; end if;
+    soma := soma + it.q * pr.preco;
+    resta := it.q * (pr.cheio - pr.preco);
+    for v in
+      select l.produto_id, x.quantidade * it.q as q, p.preco_venda, k.nome as kit, row_number() over (order by l.produto_id desc) as faltam
+        from (select ki.vela, ki.quantidade, ki.kit from public.loja_kit_itens ki where ki.kit = it.slug
+              union all select it.slug, 1, null where it.slug not like 'kit-%') x
+        join public.loja_produtos l on l.slug = x.vela join public.produtos p on p.id = l.produto_id
+        left join public.loja_kits k on k.slug = x.kit
+       order by l.produto_id
+    loop
+      d := case when v.faltam = 1 then resta else round(it.q * (pr.cheio - pr.preco) * v.q * v.preco_venda / (it.q * pr.cheio), 2) end;
+      resta := resta - d;
+      insert into public.pedido_itens (pedido_id, produto_id, kit, quantidade, preco_unitario, desconto)
+      values (novo.id, v.produto_id, v.kit, v.q, v.preco_venda, d);
+    end loop;
+  end loop;
 
-  update public.pedidos x set total = novo.frete_valor +
-    (select sum(t.quantidade * t.preco_unitario) from public.pedido_itens t where t.pedido_id = novo.id)
-   where x.id = novo.id returning * into novo;
+  update public.pedidos x set total = novo.frete_valor + soma where x.id = novo.id returning * into novo;
   return query select novo.id, novo.codigo, novo.total;
 end $$;
 
@@ -131,7 +269,7 @@ end $$;
 create or replace function public.loja_confirmar_pagamento(pedido bigint, pagamento text, valor numeric, taxa_total numeric, forma_pg text)
 returns text
 language plpgsql security definer set search_path = '' as $$
-declare p public.pedidos; it record; velas numeric; resta numeric; t numeric; n int; falta boolean := false;
+declare p public.pedidos; it record; velas numeric; resta numeric; t numeric; n int; tem numeric; falta boolean := false;
 begin
   select * into p from public.pedidos where id = pedido for update;
   if not found then raise exception 'Pedido não encontrado'; end if;
@@ -143,25 +281,25 @@ begin
   if valor is distinct from p.total then raise exception 'Valor pago diferente do total'; end if;
   if pagamento is null or taxa_total is null or taxa_total < 0 then raise exception 'Pagamento inválido'; end if;
 
-  select sum(i.quantidade * i.preco_unitario), count(*) into velas, n from public.pedido_itens i where i.pedido_id = p.id;
+  select sum(i.quantidade * i.preco_unitario - i.desconto), count(*) into velas, n from public.pedido_itens i where i.pedido_id = p.id;
   resta := taxa_total;
   -- trava os produtos sempre na mesma ordem, para duas compras ao mesmo tempo não se misturarem
-  for it in select i.*, pr.estoque from public.pedido_itens i join public.produtos pr on pr.id = i.produto_id
-             where i.pedido_id = p.id order by i.produto_id for update of pr
+  for it in select i.* from public.pedido_itens i where i.pedido_id = p.id order by i.produto_id, i.id
   loop
+    select pr.estoque into tem from public.produtos pr where pr.id = it.produto_id for update;
     n := n - 1;
-    t := case when n = 0 then resta else round(taxa_total * it.quantidade * it.preco_unitario / velas, 2) end;
+    t := case when n = 0 then resta else round(taxa_total * (it.quantidade * it.preco_unitario - it.desconto) / velas, 2) end;
     resta := resta - t;
-    update public.pedido_itens i set encomenda = greatest(0, it.quantidade - greatest(0, floor(it.estoque)))::int
-     where i.pedido_id = p.id and i.produto_id = it.produto_id;
-    falta := falta or it.estoque < it.quantidade;
+    update public.pedido_itens i set encomenda = greatest(0, it.quantidade - greatest(0, floor(tem)))::int where i.id = it.id;
+    falta := falta or tem < it.quantidade;
     -- o gatilho que já existe em "vendas" grava o custo e baixa o estoque
-    insert into public.vendas (data, produto_id, quantidade, preco_unitario, taxa, canal, pagamento, cliente, criado_por, pedido_id)
-    values ((now() at time zone 'America/Sao_Paulo')::date, it.produto_id, it.quantidade, it.preco_unitario, t, 'Loja', forma_pg, p.nome, 'loja', p.id);
+    insert into public.vendas (data, produto_id, quantidade, preco_unitario, desconto, taxa, canal, pagamento, cliente, obs, criado_por, pedido_id)
+    values ((now() at time zone 'America/Sao_Paulo')::date, it.produto_id, it.quantidade, it.preco_unitario, it.desconto, t, 'Loja', forma_pg, p.nome, it.kit, 'loja', p.id);
   end loop;
 
   update public.pedidos set pagamento_id = pagamento, forma = forma_pg, pago_em = now(),
-         situacao = case when falta then 'producao' else 'separacao' end
+         situacao = case when falta then 'producao' else 'separacao' end,
+         prazo_confeccao = case when falta then prazo_confeccao else 0 end
    where id = p.id returning * into p;
   return p.situacao;
 end $$;
@@ -190,12 +328,13 @@ begin
   return s;
 end $$;
 
-revoke all on function public.loja_vitrine(), public.loja_criar_pedido(jsonb, jsonb, text, numeric),
+revoke all on function public.loja_vitrine(), public.loja_vitrine_kits(), public.loja_banners_no_ar(),
+  public.loja_aplicar(numeric, text, numeric), public.loja_preco_vela(text, timestamptz), public.loja_preco_kit(text, timestamptz), public.loja_criar_pedido(jsonb, jsonb, text, numeric, int),
   public.loja_confirmar_pagamento(bigint, text, numeric, numeric, text), public.loja_cancelar_pedido(bigint),
   public.loja_avancar_pedido(bigint) from public, anon, authenticated;
-grant execute on function public.loja_vitrine() to anon, authenticated, service_role;
+grant execute on function public.loja_vitrine(), public.loja_vitrine_kits(), public.loja_banners_no_ar() to anon, authenticated, service_role;
 grant execute on function public.loja_avancar_pedido(bigint) to authenticated;
-grant execute on function public.loja_criar_pedido(jsonb, jsonb, text, numeric),
+grant execute on function public.loja_criar_pedido(jsonb, jsonb, text, numeric, int),
   public.loja_confirmar_pagamento(bigint, text, numeric, numeric, text), public.loja_cancelar_pedido(bigint) to service_role;
 
 commit;
