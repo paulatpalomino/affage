@@ -51,9 +51,18 @@ button,input,select{font:inherit;color:inherit}
 .topo nav{display:flex;justify-content:center;gap:0 clamp(14px,2.2vw,30px)}
 .topo a{text-decoration:none}
 .pessoal{display:flex;gap:0 clamp(14px,2vw,26px)}
-.topo nav a,.pessoal a{display:inline-flex;align-items:center;min-height:44px;flex:none}
-.topo nav a:hover,.topo nav [aria-current]{text-decoration:underline;text-underline-offset:7px;text-decoration-thickness:1px}
+.topo nav a,.menu button,.pessoal a{display:inline-flex;align-items:center;min-height:44px;flex:none}
+.topo nav a:hover,.menu button:hover,.topo nav [aria-current]{text-decoration:underline;text-underline-offset:7px;text-decoration-thickness:1px}
 .topo nav [aria-current]{font-weight:500}
+.menu{position:relative}
+.menu button{gap:9px;padding:0;background:none;border:0;cursor:pointer}
+.menu button::after{content:"";width:7px;height:7px;margin-top:-4px;border:solid;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.menu button[aria-expanded=true]::after{margin-top:4px;transform:rotate(225deg)}
+.menu ul{position:absolute;left:-20px;top:100%;z-index:4;width:250px;padding:8px 0;list-style:none;background:var(--papel);border:1px solid var(--fio)}
+.menu li{border-left:4px solid var(--cor,transparent)}
+.menu li+li{margin-top:2px}
+.topo .menu li a{display:flex;padding:0 18px}
+.topo .menu li a:hover{background:var(--linho)}
 #conta{display:inline-grid;place-items:center;min-width:26px;height:26px;margin-left:8px;padding:0 7px;border-radius:13px;background:var(--tinta);color:#fff;font-size:.88rem}
 
 /* Banners: trilho que desliza. "inteira" = foto de ponta a ponta; "dividido" = cor + foto */
@@ -238,8 +247,8 @@ th{font-weight:500;white-space:nowrap}
 
 @media(max-width:1000px){
   .topo{grid-template-columns:1fr auto;padding-bottom:4px}
-  .topo nav{grid-column:1/-1;grid-row:2;justify-content:flex-start;gap:0 24px;overflow-x:auto;scrollbar-width:none;margin-inline:calc(-1*clamp(18px,4vw,40px));padding-inline:clamp(18px,4vw,40px)}
-  .topo nav::-webkit-scrollbar{display:none}
+  .topo nav{grid-column:1/-1;grid-row:2;justify-content:flex-start;gap:0 28px}
+  .menu ul{left:0}
   .colecoes{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:800px){

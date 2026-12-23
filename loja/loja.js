@@ -302,7 +302,10 @@ function desenhar() {
   $('#tira').textContent = S.hoje ? `Protótipo: vendo a loja em ${dataBR(S.hoje)}.` : 'Protótipo: nenhum pagamento é real.';
   const aqui = tela === 'vela' ? vela(arg).colecao : tela === 'kit' ? 'kits' : location.hash.slice(1);
   document.querySelectorAll('.topo nav a').forEach((a) => (a.hash === '#' + aqui ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  if (tela === 'velas' || tela === 'colecao' || tela === 'vela') $('#abrir-velas').setAttribute('aria-current', 'true'); else $('#abrir-velas').removeAttribute('aria-current');
 }
+// Menu "Velas": abre e fecha a lista de coleções
+function menuVelas(abrir) { $('#lista-velas').hidden = !abrir; $('#abrir-velas').setAttribute('aria-expanded', String(abrir)); }
 function posicao() {
   const t = $('.banners'), p = $('#posicao'); if (!t || !p) return;
   p.textContent = `${Math.round(t.scrollLeft / t.clientWidth) + 1} de ${t.children.length}`;
@@ -319,11 +322,9 @@ function redesenhar() {
 }
 const aoNavegar = [];
 function navegar() {
-  $('#aviso').classList.remove('on');
+  $('#aviso').classList.remove('on'); menuVelas(false);
   qtdDetalhe = 1; erros = {}; aoNavegar.forEach((f) => f()); desenhar();
   scrollTo({ top: 0, behavior: 'instant' }); $('h1', $('#conteudo'))?.focus({ preventScroll: true });
-  const atual = $('.topo nav [aria-current]');
-  if (atual) atual.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }); else $('.topo nav').scrollLeft = 0;
 }
 const ir = (h) => { if (location.hash === '#' + h) navegar(); else location.hash = h; };
 let relogioAviso;
@@ -334,6 +335,8 @@ function avisar(msg, link = '') {
 
 /* ---------- Ações ---------- */
 document.addEventListener('click', (ev) => {
+  if (ev.target.closest('#abrir-velas')) { menuVelas($('#lista-velas').hidden); return; }
+  if (!ev.target.closest('.menu')) menuVelas(false);
   if (ev.target.closest('#pular')) { ev.preventDefault(); $('#conteudo').focus(); return; }
   const link = ev.target.closest('a[href^="#"]');
   if (link && link.getAttribute('href') === location.hash) { ev.preventDefault(); navegar(); return; }
@@ -386,6 +389,10 @@ document.addEventListener('submit', (ev) => {
   if (S.contas[S.logado]) S.contas[S.logado].entrega = { contato: c.contato, cep: c.cep, rua: c.rua, complemento: c.complemento, cidade: c.cidade, uf: c.uf };
   guardar(); ir('pagar-' + numero);
 });
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !$('#lista-velas').hidden) { menuVelas(false); $('#abrir-velas').focus(); }
+});
+document.addEventListener('focusin', (ev) => { if (!ev.target.closest('.menu')) menuVelas(false); });
 addEventListener('hashchange', navegar);
 // Promoção ou banner que começa ou termina com a página aberta entra sozinho
 const retrato = () => JSON.stringify([S.promocoes.map(situacao), S.banners.map(situacao)]);

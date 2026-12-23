@@ -14,12 +14,17 @@
 <div class="tira"><p id="tira">Protótipo: nenhum pagamento é real.</p><a href="#bastidores">Ver os bastidores</a></div>
 <header class="topo">
   <a href="#inicio" class="marca" aria-label="Affage, página inicial"><img src="img/logo_affage_black.svg" alt="Affage Bem Estar"></a>
-  <nav aria-label="Velas">
-    <a href="#velas">Todas</a>
-    <a href="#entre-momentos">Entre Momentos</a>
-    <a href="#memorias-afetivas">Memórias Afetivas</a>
-    <a href="#janela-aberta">Janela Aberta</a>
-    <a href="#sensacoes">Sensações</a>
+  <nav aria-label="Principal">
+    <div class="menu">
+      <button type="button" id="abrir-velas" aria-expanded="false" aria-controls="lista-velas">Velas</button>
+      <ul id="lista-velas" hidden>
+        <li><a href="#velas">Todas as velas</a></li>
+        <li data-colecao="entre-momentos"><a href="#entre-momentos">Entre Momentos</a></li>
+        <li data-colecao="memorias-afetivas"><a href="#memorias-afetivas">Memórias Afetivas</a></li>
+        <li data-colecao="janela-aberta"><a href="#janela-aberta">Janela Aberta</a></li>
+        <li data-colecao="sensacoes"><a href="#sensacoes">Sensações</a></li>
+      </ul>
+    </div>
     <a href="#kits">Kits</a>
   </nav>
   <div class="pessoal"><a href="#entrar" class="ver-conta">Entrar</a><a href="#sacola" class="ver-sacola">Sacola <span id="conta">0</span></a></div>
