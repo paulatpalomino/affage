@@ -50,7 +50,8 @@ button,input,select{font:inherit;color:inherit}
 .marca img{width:132px;height:auto}
 .topo nav{display:flex;justify-content:center;gap:0 clamp(14px,2.2vw,30px)}
 .topo a{text-decoration:none}
-.topo nav a,.ver-sacola{display:inline-flex;align-items:center;min-height:44px;flex:none}
+.pessoal{display:flex;gap:0 clamp(14px,2vw,26px)}
+.topo nav a,.pessoal a{display:inline-flex;align-items:center;min-height:44px;flex:none}
 .topo nav a:hover,.topo nav [aria-current]{text-decoration:underline;text-underline-offset:7px;text-decoration-thickness:1px}
 .topo nav [aria-current]{font-weight:500}
 #conta{display:inline-grid;place-items:center;min-width:26px;height:26px;margin-left:8px;padding:0 7px;border-radius:13px;background:var(--tinta);color:#fff;font-size:.88rem}
@@ -217,6 +218,14 @@ th{font-weight:500;white-space:nowrap}
 .marcar input{width:20px;height:20px;accent-color:var(--tinta)}
 .form-adm .medidas input{min-height:44px;min-width:64px}
 
+.acesso{max-width:560px}
+.acesso>p,.acesso .carta{margin-top:18px}
+.acesso .campos{margin-top:22px}.acesso .campos>*{grid-column:1/-1}
+.acesso .acoes{margin-top:8px}
+.acesso .outra{margin-top:34px;padding-top:20px;border-top:1px solid var(--fio)}
+.senha .texto{min-height:44px}
+.carta{padding:24px}.carta p+p{margin-top:8px}.acesso .carta .acoes{margin-top:18px}
+.pedidos li{grid-template-columns:minmax(0,1fr) auto}.pedidos h3{font:500 1.35rem/1.2 var(--serifa)}
 .lei h2{font-size:1.8rem;margin:38px 0 10px}
 .lei p{max-width:68ch}.lei p+p{margin-top:10px}
 
@@ -249,6 +258,7 @@ th{font-weight:500;white-space:nowrap}
   .detalhe .foto img{aspect-ratio:1}
   .vela h3{font-size:1.3rem}
   .linhas li{grid-template-columns:72px minmax(0,1fr)}
+  .linhas.pedidos li{grid-template-columns:minmax(0,1fr)}.pedidos .valor{grid-column:1}
   .linhas img{width:72px;height:90px}.linhas .valor{grid-column:2;text-align:left}
   .campos .m,.campos .g,.campos .p{grid-column:span 6}
   .cartao-adm{grid-template-columns:minmax(0,1fr)}

@@ -81,6 +81,7 @@ insert into public.loja_envio (id) values (1) on conflict (id) do nothing;
 create table if not exists public.pedidos (
   id             bigint generated always as identity primary key,
   codigo         uuid not null unique default gen_random_uuid(),  -- vai no link do cliente; não dá para adivinhar
+  conta          text check (conta = lower(conta)),   -- e-mail da conta de quem comprou; vazio = compra sem conta
   situacao       text not null default 'aguardando'
                  check (situacao in ('aguardando','producao','separacao','despachado','entregue','cancelado')),
   nome           text not null check (length(nome) between 2 and 120),
@@ -118,6 +119,32 @@ create table if not exists public.pedido_itens (
 );
 create index if not exists pedido_itens_pedido on public.pedido_itens (pedido_id);
 
+-- Dados de entrega guardados na conta de quem compra. A senha fica no Supabase Auth, nunca aqui.
+create table if not exists public.loja_clientes (
+  email        text primary key check (email = lower(email)),
+  nome         text not null check (length(nome) between 2 and 120),
+  contato      text check (length(contato) <= 80), cep text check (cep ~ '^\d{8}$'),
+  rua          text check (length(rua) <= 200), complemento text check (length(complemento) <= 100),
+  cidade       text check (length(cidade) <= 100), uf text check (uf ~ '^[A-Z]{2}$'),
+  criado_em    timestamptz not null default now()
+);
+
+-- Com a loja, qualquer pessoa pode criar uma conta. Para a gestão, estar na lista de
+-- membros deixa de bastar: a conta também precisa ter entrado pelo Google. Assim, criar
+-- conta com senha usando o e-mail de um membro não abre a gestão.
+create or replace function public.entrou_com_google() returns boolean
+language sql stable set search_path = '' as $$
+  select coalesce(auth.jwt() -> 'app_metadata' -> 'providers' ? 'google', false)
+$$;
+create or replace function public.eh_membro() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.entrou_com_google() and exists (select 1 from public.membros m where m.email = public.email_atual())
+$$;
+create or replace function public.eh_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.entrou_com_google() and exists (select 1 from public.membros m where m.email = public.email_atual() and m.admin)
+$$;
+
 -- Liga a venda ao pedido (vendas lançadas à mão ficam com o campo vazio)
 alter table public.vendas add column if not exists pedido_id bigint references public.pedidos(id) on delete restrict;
 
@@ -146,11 +173,24 @@ end $$;
 
 drop policy if exists pedidos_ler on public.pedidos;
 create policy pedidos_ler on public.pedidos for select to authenticated using (public.eh_membro());
+drop policy if exists pedidos_do_cliente on public.pedidos;
+create policy pedidos_do_cliente on public.pedidos for select to authenticated using (conta = public.email_atual());
 drop policy if exists pedidos_rastreio on public.pedidos;
 create policy pedidos_rastreio on public.pedidos for update to authenticated
   using (public.eh_membro()) with check (public.eh_membro());
 drop policy if exists pedido_itens_ler on public.pedido_itens;
 create policy pedido_itens_ler on public.pedido_itens for select to authenticated using (public.eh_membro());
+drop policy if exists pedido_itens_do_cliente on public.pedido_itens;
+create policy pedido_itens_do_cliente on public.pedido_itens for select to authenticated
+  using (exists (select 1 from public.pedidos p where p.id = pedido_id and p.conta = public.email_atual()));
+
+-- Cada cliente lê, muda e apaga só os próprios dados
+alter table public.loja_clientes enable row level security;
+revoke all on public.loja_clientes from public, anon, authenticated;
+grant select, insert, update, delete on public.loja_clientes to authenticated;
+drop policy if exists loja_clientes_proprio on public.loja_clientes;
+create policy loja_clientes_proprio on public.loja_clientes for all to authenticated
+  using (email = public.email_atual()) with check (email = public.email_atual());
 
 -- ---------------------------------------------------------------------
 -- Preço. Promoções não se somam: vale o menor preço no ar, e a troca
@@ -215,9 +255,10 @@ $$;
 
 -- ---------------------------------------------------------------------
 -- Criar pedido (só o servidor chama).
+-- conta_email vem do login conferido pelo servidor, nunca do formulário.
 -- itens: [{"slug":"acolher","q":2},{"slug":"kit-trio","q":1}]
 -- ---------------------------------------------------------------------
-create or replace function public.loja_criar_pedido(cliente jsonb, itens jsonb, servico text, frete numeric, dias_correios int)
+create or replace function public.loja_criar_pedido(cliente jsonb, itens jsonb, servico text, frete numeric, dias_correios int, conta_email text default null)
 returns table (pedido_id bigint, codigo uuid, total numeric)
 language plpgsql security definer set search_path = '' as $$
 declare novo public.pedidos; it record; pr record; v record; resta numeric; d numeric; soma numeric := 0;
@@ -225,8 +266,8 @@ begin
   if jsonb_typeof(itens) is distinct from 'array' or jsonb_array_length(itens) not between 1 and 30 then
     raise exception 'Sacola vazia ou grande demais';
   end if;
-  insert into public.pedidos (nome, email, contato, cep, rua, complemento, cidade, uf, frete_servico, frete_valor, prazo_confeccao, prazo_postagem, prazo_correios)
-  select trim(cliente->>'nome'), trim(cliente->>'email'), trim(cliente->>'contato'),
+  insert into public.pedidos (conta, nome, email, contato, cep, rua, complemento, cidade, uf, frete_servico, frete_valor, prazo_confeccao, prazo_postagem, prazo_correios)
+  select lower(nullif(trim(conta_email), '')), trim(cliente->>'nome'), trim(cliente->>'email'), trim(cliente->>'contato'),
           regexp_replace(cliente->>'cep', '\D', '', 'g'), trim(cliente->>'rua'), nullif(trim(cliente->>'complemento'), ''),
           trim(cliente->>'cidade'), upper(trim(cliente->>'uf')), servico, round(frete, 2), e.confeccao, e.postagem, dias_correios
     from public.loja_envio e where e.id = 1
@@ -329,12 +370,12 @@ begin
 end $$;
 
 revoke all on function public.loja_vitrine(), public.loja_vitrine_kits(), public.loja_banners_no_ar(),
-  public.loja_aplicar(numeric, text, numeric), public.loja_preco_vela(text, timestamptz), public.loja_preco_kit(text, timestamptz), public.loja_criar_pedido(jsonb, jsonb, text, numeric, int),
+  public.loja_aplicar(numeric, text, numeric), public.loja_preco_vela(text, timestamptz), public.loja_preco_kit(text, timestamptz), public.loja_criar_pedido(jsonb, jsonb, text, numeric, int, text),
   public.loja_confirmar_pagamento(bigint, text, numeric, numeric, text), public.loja_cancelar_pedido(bigint),
   public.loja_avancar_pedido(bigint) from public, anon, authenticated;
 grant execute on function public.loja_vitrine(), public.loja_vitrine_kits(), public.loja_banners_no_ar() to anon, authenticated, service_role;
 grant execute on function public.loja_avancar_pedido(bigint) to authenticated;
-grant execute on function public.loja_criar_pedido(jsonb, jsonb, text, numeric, int),
+grant execute on function public.loja_criar_pedido(jsonb, jsonb, text, numeric, int, text),
   public.loja_confirmar_pagamento(bigint, text, numeric, numeric, text), public.loja_cancelar_pedido(bigint) to service_role;
 
 commit;

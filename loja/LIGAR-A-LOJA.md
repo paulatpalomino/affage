@@ -5,6 +5,7 @@ Hoje esta pasta é um **protótipo**: pagamento, frete, estoque e prazos são si
 | Arquivo | Para quê | Estado |
 |---|---|---|
 | `index.html`, `loja.css`, `loja.js`, `produtos.js` | A loja que o cliente vê. Textos e exemplos ficam em `produtos.js` | Navegável, simulada |
+| `conta.js` | Conta de quem compra: entrar, criar, recuperar a senha, pedidos | Navegável, simulada. Nenhuma senha é guardada e nenhum e-mail sai |
 | `bastidores.js` | Administração: pedidos, promoções, kits, banners, destaques, prazos e envio | Navegável, simulada |
 | `supabase/loja.sql` | Tabelas, permissões e regras da loja no banco da gestão | Pronto e testado em banco local. **Não rodado no banco em uso** |
 | `supabase/testar.sh` | Repete os testes de segurança e de conta em um banco local | Pronto |
@@ -16,6 +17,15 @@ Hoje esta pasta é um **protótipo**: pagamento, frete, estoque e prazos são si
 - **Kit:** desconto em % ou em R$ sobre a soma das velas. Nunca custa mais do que as velas separadas. Não tem estoque próprio: usa o das velas, e em Vendas vira uma linha por vela, com o desconto repartido.
 - **Prazo:** confecção (só por encomenda) + postagem + Correios, em dias úteis. O pedido misto segue completo. A data prevista desconta fins de semana e feriados nacionais de data fixa. Feriados móveis e locais ainda não entram.
 - **Pacote:** 230 g por vela com pote e caixa (informado pela Paula) mais a embalagem de envio, que é **suposta**. Tudo se muda em Bastidores > Prazos e envio.
+
+## Conta de quem compra
+
+- A conta é opcional: dá para comprar sem ela. Com ela, a pessoa vê os pedidos e reaproveita o endereço.
+- **Recuperar senha:** o link chega por e-mail, vale 1 hora e funciona uma vez. A tela responde igual para e-mail com ou sem conta, para não revelar quem é cliente.
+- Na loja real, senhas e links ficam com o Supabase Auth. É obrigatório manter ligada a **confirmação de e-mail**.
+- **Envio de e-mails:** o envio de fábrica do Supabase não serve para loja aberta. É preciso ligar um serviço de e-mail (SMTP próprio), de preferência com o domínio da loja.
+- **Gestão:** continua só pelo Google, e a recuperação é a da própria conta Google. `loja.sql` passa a exigir que o membro tenha entrado pelo Google, para que uma conta de cliente criada com o e-mail de um membro não abra a gestão. Se `gestao/supabase/schema.sql` for rodado de novo depois, rode `loja.sql` outra vez.
+- O backup não copia contas nem senhas. Se for preciso restaurar em outro projeto, cada cliente cria a conta de novo com o mesmo e-mail e reencontra os pedidos.
 
 ## Segurança
 

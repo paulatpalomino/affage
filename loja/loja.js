@@ -1,5 +1,5 @@
 /* Loja Affage, protótipo navegável: a parte do cliente.
-   A administração simulada está em bastidores.js; os textos e exemplos, em produtos.js.
+   A conta do cliente está em conta.js; a administração simulada, em bastidores.js; os textos e exemplos, em produtos.js.
    Tudo fica no navegador de quem abriu (localStorage). Não fala com o sistema de
    gestão nem com o Mercado Pago. Valores em centavos. */
 window.Loja = (() => {
@@ -19,7 +19,7 @@ const colecao = (id) => COLECOES.find((c) => c.id === id);
 
 /* ---------- Estado ---------- */
 const dia = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return local(d).slice(0, 10) + 'T00:00'; };
-const novo = () => ({ sacola: {}, pedidos: [], estoque: Object.fromEntries(PRODUTOS.map((p) => [p.id, p.estoque])), cliente: {}, entrega: 'pac', pagamento: 'Pix', hoje: '', ...window.AFFAGE_PADRAO(dia) });
+const novo = () => ({ sacola: {}, pedidos: [], estoque: Object.fromEntries(PRODUTOS.map((p) => [p.id, p.estoque])), cliente: {}, entrega: 'pac', pagamento: 'Pix', hoje: '', contas: {}, logado: '', troca: '', ...window.AFFAGE_PADRAO(dia) });
 function carregar() {
   try {
     const s = { ...novo(), ...JSON.parse(localStorage.getItem(CHAVE) || '{}') };
@@ -243,6 +243,7 @@ T.finalizar = () => {
   return `<form class="miolo fechar" id="f-pedido" novalidate><div>
       <h1 tabindex="-1">Fechar pedido</h1>
       <p class="nota">Isto é um teste. Use dados inventados. <button type="button" class="texto" data-exemplo>Preencher com um exemplo</button></p>
+      ${S.logado ? '' : '<p style="margin-top:22px">Já tem conta? <a href="#entrar" data-depois="finalizar">Entrar</a>. Ou siga sem conta.</p>'}
       <fieldset><legend>Seus dados</legend>${desenharCampos(CAMPOS)}</fieldset>
       <fieldset><legend>Endereço</legend>${desenharCampos(ENDERECO)}</fieldset>
       <fieldset><legend>Entrega pelos Correios</legend>${opcoes.length ? opcoes.map((x) => escolha('entrega', x.id, x.nome, chegada(x), R(x.preco), x.id === e.id)).join('') + `<p class="nota">O prazo soma ${passoAPasso(temFalta, e.dias)}. A data é uma estimativa para pagamento hoje.</p><p class="mudo pequeno" style="margin-top:10px">Frete simulado, só para testar.</p>` : '<p class="mudo">Digite o CEP acima para ver o frete e o prazo.</p>'}</fieldset>
@@ -268,7 +269,7 @@ T.pedido = (n) => {
   return `<section class="miolo fechar"><div><h1 tabindex="-1">${titulo}</h1>
       <p class="fala" style="margin-top:14px">Pedido ${p.numero}, de ${dataBR(p.data)}</p>
       ${p.situacao === 'cancelado' ? '<p style="margin-top:18px">O valor é devolvido pelo mesmo meio de pagamento.</p>' : `${p.previsao && p.situacao !== 'aguardando' ? `<p class="nota"><b>Previsão de entrega: até ${dataBR(p.previsao)}.</b><br>O prazo soma ${esc(p.passos)}.</p>` : ''}<ol class="passos">${c.map((s, i) => `<li class="${i <= aqui && p.situacao !== 'aguardando' ? 'feito' : ''}"${i === aqui ? ' aria-current="step"' : ''}>${s === 'aguardando' ? (aqui > 0 ? 'Pagamento aprovado' : NOMES[s]) : NOMES[s]}</li>`).join('')}</ol>`}
-      <div class="acoes">${p.situacao === 'aguardando' ? `<a class="botao" href="#pagar-${n}">Ir para o pagamento</a>` : '<a class="botao" href="#bastidores">Ver o que mudou na gestão</a>'}<a href="#velas">Voltar às velas</a></div></div>
+      <div class="acoes">${p.situacao === 'aguardando' ? `<a class="botao" href="#pagar-${n}">Ir para o pagamento</a>` : '<a class="botao" href="#bastidores">Ver o que mudou na gestão</a>'}<a href="#velas">Voltar às velas</a></div>${p.conta || S.logado ? '' : '<p style="margin-top:20px"><a href="#criar-conta">Criar conta</a> para acompanhar os próximos pedidos em um só lugar.</p>'}</div>
     <aside><h2>Seu pedido</h2><ul>${p.itens.map((i) => `<li><span>${i.q} × ${esc(nomeItem(i))}</span><span>${R(i.q * i.preco)}</span></li>`).join('')}</ul>${contas(p.itens, p.entrega)}
       <p class="pequeno" style="margin-top:18px">${esc(p.cliente.nome)}<br>${esc(p.cliente.rua)}${p.cliente.complemento ? ', ' + esc(p.cliente.complemento) : ''}<br>${esc(p.cliente.cidade)}, ${esc(p.cliente.uf)}, ${esc(p.cliente.cep)}</p></aside></section>`;
 };
@@ -288,7 +289,7 @@ function rota() {
   if (kit(h)) return ['kit', h];
   const m = h.match(/^(vela|pagar|pedido|bastidores)-(.+)$/);
   if (m && (m[1] !== 'vela' || vela(m[2]))) return [m[1], m[2]];
-  return ['velas', 'kits', 'sacola', 'finalizar', 'bastidores', 'politicas'].includes(h) ? [h] : ['nada'];
+  return ['velas', 'kits', 'sacola', 'finalizar', 'bastidores', 'politicas', 'entrar', 'criar-conta', 'recuperar-senha', 'nova-senha', 'conta'].includes(h) ? [h] : ['nada'];
 }
 function desenhar() {
   const [tela, arg] = rota(), velho = $('.banners')?.scrollLeft || 0;
@@ -296,6 +297,8 @@ function desenhar() {
   const trilho = $('.banners'); if (trilho) { trilho.scrollLeft = velho; trilho.addEventListener('scroll', posicao, { passive: true }); posicao(); }
   const n = contar(itensSacola());
   $('#conta').textContent = n; $('.ver-sacola').setAttribute('aria-label', `Sacola, ${plural(n, 'item', 'itens')}`);
+  const quem = S.contas[S.logado], c = $('.ver-conta');
+  c.textContent = quem ? 'Minha conta' : 'Entrar'; c.hash = quem ? 'conta' : 'entrar';
   $('#tira').textContent = S.hoje ? `Protótipo: vendo a loja em ${dataBR(S.hoje)}.` : 'Protótipo: nenhum pagamento é real.';
   const aqui = tela === 'vela' ? vela(arg).colecao : tela === 'kit' ? 'kits' : location.hash.slice(1);
   document.querySelectorAll('.topo nav a').forEach((a) => (a.hash === '#' + aqui ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
@@ -319,7 +322,8 @@ function navegar() {
   $('#aviso').classList.remove('on');
   qtdDetalhe = 1; erros = {}; aoNavegar.forEach((f) => f()); desenhar();
   scrollTo({ top: 0, behavior: 'instant' }); $('h1', $('#conteudo'))?.focus({ preventScroll: true });
-  $('.topo nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+  const atual = $('.topo nav [aria-current]');
+  if (atual) atual.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }); else $('.topo nav').scrollLeft = 0;
 }
 const ir = (h) => { if (location.hash === '#' + h) navegar(); else location.hash = h; };
 let relogioAviso;
@@ -340,7 +344,7 @@ document.addEventListener('click', (ev) => {
   else if (d.menos) { if (detalhe) qtdDetalhe = Math.max(1, qtdDetalhe - 1); else if (--S.sacola[d.menos] < 1) delete S.sacola[d.menos]; }
   else if (d.tirar) delete S.sacola[d.tirar];
   else if (d.seta) { const t = $('.banners'); t.scrollTo({ left: (Math.round(t.scrollLeft / t.clientWidth) + Number(d.seta) + t.children.length) % t.children.length * t.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth' }); return; }
-  else if ('exemplo' in d) { S.cliente = { nome: 'Cliente de Teste', email: 'cliente@exemplo.com', contato: '@cliente.teste', cep: '01000-000', rua: 'Rua de Exemplo, 100', complemento: '', cidade: 'São Paulo', uf: 'SP' }; erros = {}; }
+  else if ('exemplo' in d) { S.cliente = { nome: S.contas[S.logado]?.nome || 'Cliente de Teste', email: S.logado || 'cliente@exemplo.com', contato: '@cliente.teste', cep: '01000-000', rua: 'Rua de Exemplo, 100', complemento: '', cidade: 'São Paulo', uf: 'SP' }; erros = {}; }
   else if (d.aprovar) { const p = acharPedido(d.aprovar); aprovar(p); guardar(); ir('pedido-' + p.numero); return; }
   else if (d.recusar) acharPedido(d.recusar).recusado = true;
   else return;
@@ -378,7 +382,8 @@ document.addEventListener('submit', (ev) => {
   // Voltou do pagamento e refez o pedido: o que ficou em aberto sai de cena
   S.pedidos = S.pedidos.filter((p) => p.situacao !== 'aguardando');
   const numero = Math.max(1000, ...S.pedidos.map((p) => p.numero)) + 1;
-  S.pedidos.push({ numero, data: agora().toISOString(), itens, entrega, pacote: pacote(itensSacola()), total: somar(itens) + entrega.preco, pagamento: S.pagamento, cliente: { ...c }, situacao: 'aguardando', vendas: [] });
+  S.pedidos.push({ numero, data: agora().toISOString(), itens, entrega, pacote: pacote(itensSacola()), total: somar(itens) + entrega.preco, pagamento: S.pagamento, cliente: { ...c }, conta: S.logado, situacao: 'aguardando', vendas: [] });
+  if (S.contas[S.logado]) S.contas[S.logado].entrega = { contato: c.contato, cep: c.cep, rua: c.rua, complemento: c.complemento, cidade: c.cidade, uf: c.uf };
   guardar(); ir('pagar-' + numero);
 });
 addEventListener('hashchange', navegar);

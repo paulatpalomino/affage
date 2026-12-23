@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Loja Affage (protótipo)</title>
-<meta name="claude:search" content="Protótipo navegável da loja online de velas aromáticas Affage Bem Estar, em português. Banners e destaques na entrada, uma página por coleção, kits, busca, sacola com frete e prazo, pagamento simulado e uma área de bastidores para criar promoções agendadas, kits e banners. Fotos quentes de velas, fundo linho, letras Cormorant e Jost.">
+<meta name="claude:search" content="Protótipo navegável da loja online de velas aromáticas Affage Bem Estar, em português. Banners e destaques na entrada, uma página por coleção, kits, busca, sacola com frete e prazo, pagamento simulado, conta de cliente com recuperação de senha e uma área de bastidores para criar promoções agendadas, kits e banners. Fotos quentes de velas, fundo linho, letras Cormorant e Jost.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <link rel="icon" href="img/logo_affage_compact.svg" type="image/svg+xml">
@@ -22,7 +22,7 @@
     <a href="#sensacoes">Sensações</a>
     <a href="#kits">Kits</a>
   </nav>
-  <a href="#sacola" class="ver-sacola">Sacola <span id="conta">0</span></a>
+  <div class="pessoal"><a href="#entrar" class="ver-conta">Entrar</a><a href="#sacola" class="ver-sacola">Sacola <span id="conta">0</span></a></div>
 </header>
 <main id="conteudo" tabindex="-1"><p class="miolo">Abrindo a loja.</p></main>
 <footer class="rodape">
@@ -43,6 +43,7 @@
 <div id="aviso" role="status" aria-live="polite"></div>
 <script src="produtos.js"></script>
 <script src="loja.js"></script>
+<script src="conta.js"></script>
 <script src="bastidores.js"></script>
 <script>Loja.navegar()</script>
 </body>

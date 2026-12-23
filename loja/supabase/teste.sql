@@ -64,7 +64,9 @@ select pg_temp.confere((select count(*) from public.pedidos) = 0, 'quem não é 
 select pg_temp.recusa('select public.loja_avancar_pedido(1)', 'quem não é membro não muda pedido');
 select pg_temp.recusa('select public.loja_confirmar_pagamento(1,''x'',1,0,''Pix'')', 'pessoa logada não confirma pagamento');
 -- Membro
-set request.jwt.claims = '{"email":"membro@teste.com"}';
+set request.jwt.claims = '{"email":"membro@teste.com","app_metadata":{"providers":["email"]}}';
+select pg_temp.confere((select count(*) from public.pedidos) = 0 and not public.eh_membro(), 'conta com senha e e-mail de membro não abre a gestão');
+set request.jwt.claims = '{"email":"membro@teste.com","app_metadata":{"providers":["google"]}}';
 select pg_temp.confere((select count(*) from public.pedidos) = 1, 'membro vê pedidos');
 select pg_temp.recusa('update public.pedidos set total = 1', 'membro não altera o total');
 select pg_temp.confere(public.loja_avancar_pedido(1) = 'separacao', 'membro avança o pedido');
@@ -86,3 +88,18 @@ reset role;
 select pg_temp.confere((select sum(quantidade * preco_unitario - desconto) = 265.62 and sum(taxa) = 14.28 and count(*) = 3 from public.vendas), 'kit vira uma venda por vela, e os valores fecham no centavo');
 select pg_temp.confere((select array_agg(estoque order by id) from public.produtos) = '{-1,-1,9}', 'kit baixa o estoque das velas');
 select pg_temp.confere((select sum(encomenda) from public.pedido_itens where pedido_id = (select pedido_id from t2)) = 2, 'encomenda contada uma vez entre kit e avulsa');
+
+-- Contas de clientes
+set role service_role;
+select pg_temp.confere((select total from public.loja_criar_pedido(:'cli', '[{"slug":"acolher","q":1}]', 'PAC', 20, 6, 'Ana@teste.com')) = 89.90, 'pedido ligado à conta');
+reset role;
+set role authenticated;
+set request.jwt.claims = '{"email":"ana@teste.com","app_metadata":{"providers":["email"]}}';
+insert into public.loja_clientes (email, nome) values ('ana@teste.com', 'Ana');
+select pg_temp.confere((select count(*) from public.pedidos) = 1 and (select count(*) from public.pedido_itens) = 1, 'cliente vê só os próprios pedidos');
+select pg_temp.recusa($$insert into public.loja_clientes (email, nome) values ('bia@teste.com', 'Bia')$$, 'cliente não grava dados em nome de outra pessoa');
+select pg_temp.confere((select count(*) from public.vendas) + (select count(*) from public.produtos) + (select count(*) from public.insumos) + (select count(*) from public.loja_promocoes) = 0, 'cliente logado não vê nada da gestão');
+select pg_temp.recusa('update public.pedidos set total = 0', 'cliente não altera o pedido');
+set request.jwt.claims = '{"email":"bia@teste.com","app_metadata":{"providers":["email"]}}';
+select pg_temp.confere((select count(*) from public.pedidos) + (select count(*) from public.pedido_itens) + (select count(*) from public.loja_clientes) = 0, 'outra cliente não vê pedidos nem dados da primeira');
+reset role;
